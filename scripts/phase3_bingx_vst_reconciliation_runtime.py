@@ -43,7 +43,7 @@ from packages.contracts.identities import (
 DEFAULT_HOST: Final = "0.0.0.0"
 DEFAULT_PORT: Final = 8080
 DEFAULT_INTERVAL_SECONDS: Final = 30.0
-EXPECTED_ALEMBIC_HEAD: Final = "e9b1c7d3a246"
+EXPECTED_ALEMBIC_HEAD: Final = "f2c4e6a8b013"
 
 
 @dataclass(frozen=True, slots=True)
