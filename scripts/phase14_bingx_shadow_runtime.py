@@ -20,10 +20,13 @@ from typing import Awaitable, Callable, Final
 
 from apps.core.application.shadow_parity import (
     ALL_SHADOW_PARITY_DIMENSIONS,
+    JsonValue,
+    ProtectiveCloseChecks,
     ShadowBehaviorEvidence,
     ShadowEvidenceState,
     ShadowParityDimension,
     ShadowParityState,
+    compare_protective_close,
     compare_shadow_behavior,
 )
 from scripts.bingx_vst_observer_runtime import (
@@ -33,7 +36,10 @@ from scripts.bingx_vst_observer_runtime import (
 from scripts.phase14_postgres_candidate import (
     run as run_postgres_candidate,
 )
-from scripts.phase14_reference_evidence import observe_reference_once
+from scripts.phase14_reference_evidence import (
+    observe_protective_close_reference_once,
+    observe_reference_once,
+)
 
 
 DEFAULT_HOST: Final = "0.0.0.0"
@@ -44,6 +50,7 @@ DEFAULT_INTERVAL_SECONDS: Final = 30.0
 ObserverRunner = Callable[[], Awaitable[ObserverSnapshot]]
 CandidateRunner = Callable[[], Awaitable[dict[str, object]]]
 ReferenceRunner = Callable[[], Awaitable[ShadowBehaviorEvidence]]
+ClosureReferenceRunner = Callable[[], Awaitable[dict[str, object] | None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +87,7 @@ class Phase14ShadowSnapshot:
     writes_attempted: bool
 
     error: str | None = None
+    protective_close_checks: ProtectiveCloseChecks | None = None
 
 
 class RuntimeState:
@@ -160,7 +168,7 @@ def _candidate_behavior_evidence(
     raw = candidate.get("shadow_evidence")
     raw_dimensions = raw if isinstance(raw, dict) else {}
 
-    dimensions: dict[ShadowParityDimension, object] = {
+    dimensions: dict[ShadowParityDimension, JsonValue] = {
         dimension: raw_dimensions.get(dimension.value)
         for dimension in ALL_SHADOW_PARITY_DIMENSIONS
     }
@@ -205,6 +213,7 @@ async def run_shadow_cycle(
     observer: ObserverRunner = observe_once,
     candidate_runner: CandidateRunner = run_postgres_candidate,
     reference_runner: ReferenceRunner = observe_reference_once,
+    closure_reference_runner: ClosureReferenceRunner = observe_protective_close_reference_once,
 ) -> Phase14ShadowSnapshot:
     real = await observer()
     candidate = await candidate_runner()
@@ -255,6 +264,23 @@ async def run_shadow_cycle(
         candidate=candidate,
     )
     parity = compare_shadow_behavior(reference, candidate_evidence)
+
+    closure_checks = None
+    if candidate.get("mode") == "PHASE14_PROTECTIVE_RECOVERY_ONLY":
+        closure_safe = (
+            real_ok
+            and real_exchange_writes == simulated_venue_writes == 0
+            and candidate_production_authority is False
+            and candidate.get("strategy_execution_allowed") is False
+            and candidate.get("status") == "RUNNING"
+            and candidate.get("execution_state") == "CLOSED"
+            and candidate.get("post_execution_reconciliation") == "MATCHED"
+        )
+        closure_checks = compare_protective_close(
+            await closure_reference_runner() if closure_safe else None,
+            candidate.get("protective_close") if closure_safe else None,
+            symbol=real.symbol,
+        )
 
     ready = (
         real_ok
@@ -321,6 +347,7 @@ async def run_shadow_cycle(
         strategy_execution_allowed=False,
         writes_attempted=False,
         error=error,
+        protective_close_checks=closure_checks,
     )
 
 
@@ -400,9 +427,12 @@ def _payload(
             "source_state": "UNKNOWN",
         }
 
+    snapshot_fields = asdict(snapshot)
+    if snapshot.protective_close_checks is None:
+        snapshot_fields.pop("protective_close_checks")
     return {
         **base,
-        **asdict(snapshot),
+        **snapshot_fields,
         "status": (
             "RUNNING"
             if snapshot.ready

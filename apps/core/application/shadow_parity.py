@@ -10,9 +10,12 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Mapping, TypeAlias
+
+from apps.core.ports.venue import VenueOrderState
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -208,4 +211,114 @@ def compare_shadow_behavior(
         critical_mismatches=critical,
         reference_source=reference.source,
         candidate_source=candidate.source,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectiveCloseCheck:
+    state: ShadowParityState
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectiveCloseChecks:
+    exit_fee: ProtectiveCloseCheck
+    peer_order: ProtectiveCloseCheck
+
+
+def _decimal_observation(raw: object) -> Decimal | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and amount >= 0 else None
+
+
+def _close_case(raw: object) -> tuple[str, str, str, Decimal, Decimal] | None:
+    if not isinstance(raw, dict):
+        return None
+    case_id, symbol, reason = raw.get("id"), raw.get("symbol"), raw.get("close_reason")
+    quantity = _decimal_observation(raw.get("exit_quantity"))
+    price = _decimal_observation(raw.get("exit_price"))
+    if (
+        not isinstance(case_id, str) or not case_id.strip()
+        or not isinstance(symbol, str) or not symbol.strip()
+        or not isinstance(reason, str) or reason not in ("STOP_LOSS", "TAKE_PROFIT")
+        or quantity is None or quantity <= 0
+        or price is None or price <= 0
+    ):
+        return None
+    return case_id, symbol, reason, quantity, price
+
+
+def _exit_fee(raw: object) -> tuple[str, Decimal, Decimal] | None:
+    if not isinstance(raw, dict):
+        return None
+    currency = raw.get("currency")
+    booked = _decimal_observation(raw.get("booked"))
+    observed = _decimal_observation(raw.get("observed"))
+    if not isinstance(currency, str) or not currency.strip() or booked is None or observed is None:
+        return None
+    return currency, booked, observed
+
+
+def _peer_order(raw: object) -> tuple[VenueOrderState, Decimal] | None:
+    if not isinstance(raw, dict):
+        return None
+    status = raw.get("state")
+    if not isinstance(status, str):
+        return None
+    try:
+        state = VenueOrderState(status)
+    except ValueError:
+        return None
+    quantity = _decimal_observation(raw.get("filled_quantity"))
+    if state is VenueOrderState.UNKNOWN or quantity is None:
+        return None
+    return state, quantity
+
+
+def _compare_exit_fee(reference: object, candidate: object) -> ProtectiveCloseCheck:
+    left, right = _exit_fee(reference), _exit_fee(candidate)
+    if left is None or right is None or left[0] != right[0]:
+        return ProtectiveCloseCheck(ShadowParityState.NOT_COMPARABLE, "exit fee evidence unavailable")
+    _, reference_booked, reference_observed = left
+    _, candidate_booked, candidate_observed = right
+    if candidate_booked != candidate_observed:
+        return ProtectiveCloseCheck(ShadowParityState.FAIL, "candidate exit fee differs from fills")
+    if reference_observed != candidate_observed:
+        return ProtectiveCloseCheck(ShadowParityState.FAIL, "observed exit fees differ")
+    if reference_booked != reference_observed:
+        return ProtectiveCloseCheck(ShadowParityState.FAIL, "reference exit fee differs from fills")
+    return ProtectiveCloseCheck(ShadowParityState.PASS)
+
+
+def _compare_peer_order(reference: object, candidate: object) -> ProtectiveCloseCheck:
+    left, right = _peer_order(reference), _peer_order(candidate)
+    if left is None or right is None:
+        return ProtectiveCloseCheck(ShadowParityState.NOT_COMPARABLE, "peer order evidence unavailable")
+    terminal = (VenueOrderState.CANCELLED, Decimal("0"))
+    if right != terminal:
+        return ProtectiveCloseCheck(ShadowParityState.FAIL, "candidate peer requires cancellation and zero fills")
+    if left != terminal:
+        return ProtectiveCloseCheck(ShadowParityState.FAIL, "reference peer requires cancellation and zero fills")
+    return ProtectiveCloseCheck(ShadowParityState.PASS)
+
+
+def compare_protective_close(
+    reference: object, candidate: object, *, symbol: str,
+) -> ProtectiveCloseChecks:
+    """Compare two closure facts independently of the eight-dimension gate."""
+    if not isinstance(reference, dict) or not isinstance(candidate, dict):
+        missing = ProtectiveCloseCheck(ShadowParityState.NOT_COMPARABLE, "closure evidence unavailable")
+        return ProtectiveCloseChecks(missing, missing)
+    case = _close_case(candidate.get("case"))
+    if case is None or case[1] != symbol or _close_case(reference.get("case")) != case:
+        mismatch = ProtectiveCloseCheck(ShadowParityState.NOT_COMPARABLE, "closure case mismatch")
+        return ProtectiveCloseChecks(mismatch, mismatch)
+    return ProtectiveCloseChecks(
+        exit_fee=_compare_exit_fee(reference.get("exit_fee"), candidate.get("exit_fee")),
+        peer_order=_compare_peer_order(reference.get("peer_order"), candidate.get("peer_order")),
     )

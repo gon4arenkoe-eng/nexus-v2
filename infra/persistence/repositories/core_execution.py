@@ -53,7 +53,7 @@ class CoreExecutionPersistenceRepository:
         for position_leg in position_legs:
             await self._persist_position_leg(position_leg)
 
-        await self._persist_order(
+        await self.persist_order(
             user_id=plan.user_id,
             order=order,
         )
@@ -314,12 +314,12 @@ class CoreExecutionPersistenceRepository:
 
         await self._session.flush()
 
-    async def _persist_order(
+    async def persist_order(
         self,
         *,
         user_id: int,
         order: ExecutionOrder,
-    ) -> None:
+    ) -> ExecutionOrderModel:
         result = await self._session.execute(
             select(ExecutionOrderModel).where(
                 ExecutionOrderModel.order_id == str(order.order_id)
@@ -428,6 +428,7 @@ class CoreExecutionPersistenceRepository:
             model.updated_at = order.updated_at
 
         await self._session.flush()
+        return model
 
 
 def leg_created_at_placeholder(plan_id: str):

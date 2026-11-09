@@ -15,6 +15,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Final
 
@@ -240,6 +241,7 @@ class ReplayBingXClient:
             copy.deepcopy(dict(item)) for item in scenario.positions
         ]
         self._orders: dict[str, JsonObject] = {}
+        self._protection_peers: dict[str, str] = {}
         for item in scenario.open_orders:
             order = copy.deepcopy(dict(item))
             order_id = str(order.get("orderId") or "").strip()
@@ -723,6 +725,7 @@ class ReplayBingXClient:
             ]
         close_side = "SELL" if position_side_upper == "LONG" else "BUY"
         results: list[JsonObject] = []
+        protection_ids: list[str] = []
         for item_type, order_type, stop_price in (
             ("STOP_LOSS", "STOP_MARKET", stop_loss),
             ("TAKE_PROFIT", "TAKE_PROFIT_MARKET", take_profit),
@@ -741,6 +744,7 @@ class ReplayBingXClient:
                 "status": "NEW",
             }
             self._orders[order_id] = order
+            protection_ids.append(order_id)
             self._record_write("set_protection", order)
             results.append(
                 {
@@ -755,6 +759,10 @@ class ReplayBingXClient:
                     },
                 }
             )
+        if len(protection_ids) == 2:
+            stop_id, target_id = protection_ids
+            self._protection_peers[stop_id] = target_id
+            self._protection_peers[target_id] = stop_id
         return results
 
     async def cancel_order(self, order_id: str, symbol: str) -> JsonObject:
@@ -814,6 +822,78 @@ class ReplayBingXClient:
             }
         )
         self._record_write("simulate_limit_fill", order)
+        return copy.deepcopy(order)
+
+    async def simulate_protection_fill(
+        self, order_id: str, *, market_price: Decimal, at: datetime,
+    ) -> JsonObject:
+        """Apply one simulated price tick to an existing full-position protection."""
+        order = self._orders.get(order_id)
+        if order is None:
+            raise KeyError(order_id)
+        kind = order["type"]
+        if kind not in {"STOP_MARKET", "TAKE_PROFIT_MARKET"}:
+            raise ValueError("replay order is not a protection")
+        if order["status"] not in _ACTIVE_ORDER_STATES:
+            return copy.deepcopy(order)
+        clock = ReplayClock(at)
+        trigger = Decimal(str(order["stopPrice"]))
+        if (
+            not market_price.is_finite() or market_price <= 0
+            or not trigger.is_finite() or trigger <= 0
+            or clock.now() < self.clock.now()
+        ):
+            raise ValueError("invalid protection replay price or time")
+        side = order["positionSide"]
+        if side not in {"LONG", "SHORT"} or order["side"] != (
+            "SELL" if side == "LONG" else "BUY"
+        ):
+            raise ValueError("protection does not reduce its position")
+        crosses_below = (side == "LONG") == (kind == "STOP_MARKET")
+        if (crosses_below and market_price > trigger) or (
+            not crosses_below and market_price < trigger
+        ):
+            return copy.deepcopy(order)
+
+        positions = [
+            row for row in await self.get_positions()
+            if row["symbol"] == order["symbol"] and row["positionSide"] == side
+        ]
+        quantity = Decimal(str(order["origQty"]))
+        if len(positions) != 1 or quantity <= 0 or quantity != Decimal(str(positions[0]["size"])):
+            raise ValueError("protection does not match the full replay position")
+        entry_price = Decimal(str(positions[0]["entry_price"]))
+        gross = (market_price - entry_price) * quantity
+        if side == "SHORT":
+            gross = -gross
+        fee = quantity * market_price * Decimal(str(self._commission_rate))
+
+        self.clock = clock
+        self._upsert_position(
+            symbol=str(order["symbol"]), position_side=str(side),
+            quantity=float(quantity), fill_price=float(market_price),
+            leverage=int(positions[0].get("leverage", 1)), reduce_only=True,
+        )
+        order.update(status="FILLED", executedQty=str(quantity), avgPrice=str(market_price))
+        self._fills.append({
+            "order_id": order_id,
+            "symbol": order["symbol"],
+            "side": order["side"],
+            "position_side": side,
+            "size": str(quantity),
+            "price": str(market_price),
+            "commission": str(fee),
+            "filled_at": clock.now().isoformat(),
+        })
+        for kind, income in (("REALIZED_PNL", gross), ("COMMISSION", -fee)):
+            self._income.append({
+                "symbol": order["symbol"], "incomeType": kind, "income": str(income),
+                "time": int(clock.now().timestamp() * 1000),
+            })
+        self._record_write("simulate_protection_fill", order)
+        peer_id = self._protection_peers.get(order_id)
+        if peer_id is not None and self._orders[peer_id]["status"] in _ACTIVE_ORDER_STATES:
+            await self.cancel_order(peer_id, str(order["symbol"]))
         return copy.deepcopy(order)
 
 

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime
+from math import isfinite
 from pathlib import Path
 from typing import Final
 
@@ -52,7 +53,7 @@ def _max_age_seconds() -> float:
         str(DEFAULT_MAX_AGE_SECONDS),
     )
     value = float(raw)
-    if value <= 0:
+    if not isfinite(value) or value <= 0:
         raise ValueError("NEXUS_PHASE14_REFERENCE_MAX_AGE_SECONDS must be > 0")
     return value
 
@@ -126,3 +127,29 @@ def _load_reference_sync() -> ShadowBehaviorEvidence:
 
 async def observe_reference_once() -> ShadowBehaviorEvidence:
     return await asyncio.to_thread(_load_reference_sync)
+
+
+def _load_protective_close_sync() -> dict[str, object] | None:
+    raw_path = os.environ.get("NEXUS_PHASE14_CLOSURE_REFERENCE_FILE", "").strip()
+    if not raw_path:
+        return None
+    try:
+        payload = json.loads(Path(raw_path).read_text(encoding="utf-8"))
+        if (
+            not isinstance(payload, dict)
+            or payload.get("source") != "LEGACY_REFERENCE"
+            or payload.get("source_state") != ShadowEvidenceState.CURRENT.value
+        ):
+            return None
+        observed_at = _parse_observed_at(payload.get("observed_at"))
+        age = (datetime.now(UTC) - observed_at).total_seconds()
+        if not 0 <= age <= _max_age_seconds():
+            return None
+        close = payload.get("protective_close")
+        return close if isinstance(close, dict) else None
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+async def observe_protective_close_reference_once() -> dict[str, object] | None:
+    return await asyncio.to_thread(_load_protective_close_sync)

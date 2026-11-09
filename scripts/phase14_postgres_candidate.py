@@ -18,14 +18,18 @@ restart
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from apps.core.application.execution_coordinator import (
     SingleLegExecutionCoordinator,
 )
 from apps.core.application.portfolio_risk import PortfolioRiskEngine
+from apps.core.application.reconciliation_detector import detect_reconciliation
 from apps.core.application.reconciliation_orchestrator import (
     ReconciliationPassOrchestrator,
 )
@@ -38,13 +42,16 @@ from apps.core.domain.execution import (
     ExecutionPlan,
 )
 from apps.core.domain.execution_orders import (
+    ExecutionFill,
     ExecutionOrder,
     ExecutionOrderStatus,
 )
+from apps.core.domain.execution_coordinator import ExecutionCoordinatorState
 from apps.core.domain.intents import (
     TradeIntentShape,
     TradeSide,
 )
+from apps.core.domain.ledger import ExecutionLedgerEventType
 from apps.core.domain.orders import OrderSide, OrderType
 from apps.core.domain.portfolio_risk import (
     PortfolioRiskDecisionState,
@@ -68,10 +75,13 @@ from apps.core.domain.reconciliation import (
 )
 from apps.core.ports.portfolio_risk import SingleLegRiskDecision
 from apps.core.ports.venue import (
+    VenueAdapter,
     VenueCapabilities,
+    VenueFill,
     VenueOrderRequest,
     VenueOrderResult,
     VenueOrderState,
+    VenuePosition,
 )
 from infra.persistence.application.core_execution import (
     CoreExecutionPersistenceService,
@@ -79,12 +89,14 @@ from infra.persistence.application.core_execution import (
 from infra.persistence.application.execution_coordinator import (
     SqlAlchemyExecutionCoordinatorStateStore,
 )
+from infra.persistence.application.filled_entry import FilledEntryPersistenceService
 from infra.persistence.application.phase14_simulated_venue import (
     SqlAlchemyPhase14SimulatedVenueObservationStore,
 )
 from infra.persistence.application.reconciliation_snapshot import (
     SqlAlchemyLocalReconciliationSnapshotProvider,
 )
+from infra.persistence.repositories.ledger import ExecutionLedgerRepository
 from infra.persistence.session import (
     create_persistence_engine,
     create_session_factory,
@@ -129,7 +141,7 @@ class AllowSingleLegPolicy:
         return SingleLegRiskDecision(approved=True)
 
 
-class Phase14PersistentSimulatedVenue:
+class Phase14PersistentSimulatedVenue(VenueAdapter):
     """Simulation-only VenueAdapter backed by durable observations."""
 
     def __init__(
@@ -289,6 +301,227 @@ def _decimal_text(value: Decimal) -> str:
     return format(value, "f")
 
 
+async def record_completed_opening(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    user_id: int,
+    order: ExecutionOrder,
+    venue: VenueAdapter,
+    recorded_at: datetime,
+) -> tuple[VenueOrderResult, tuple[VenueFill, ...]]:
+    """Resume a confirmed entry using reads, including after a commit failure."""
+    checkpoint = await SqlAlchemyExecutionCoordinatorStateStore(factory).load(
+        user_id=user_id, order_id=order.order_id,
+    )
+    if (
+        checkpoint is None
+        or checkpoint.state is not ExecutionCoordinatorState.OPEN
+        or checkpoint.venue_order_id is None
+        or checkpoint.client_order_id != order.client_order_id
+        or checkpoint.account_id != order.account_id
+        or checkpoint.instrument_id != order.instrument_id
+        or order.reduce_only
+    ):
+        raise RuntimeError("completed entry checkpoint is unavailable")
+
+    venue_order_id = VenueOrderId(checkpoint.venue_order_id)
+    confirmed = await venue.get_order(
+        account_id=order.account_id,
+        instrument_id=order.instrument_id,
+        venue_order_id=venue_order_id,
+    )
+    if (
+        confirmed is None
+        or confirmed.state is not VenueOrderState.FILLED
+        or confirmed.venue_order_id != venue_order_id
+    ):
+        raise RuntimeError("completed entry order observation is unavailable")
+    fills = tuple(
+        fill for fill in await venue.get_fills(
+            account_id=order.account_id,
+            instrument_id=order.instrument_id,
+            since=order.created_at,
+        )
+        if fill.venue_order_id == venue_order_id
+    )
+    await FilledEntryPersistenceService(factory).record(
+        user_id=user_id,
+        order_id=order.order_id,
+        venue_order=confirmed,
+        fills=fills,
+        recorded_at=max((recorded_at, *(fill.observed_at for fill in fills))),
+    )
+    return confirmed, fills
+
+
+async def _recover_protective_close(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    entry: ExecutionOrder,
+    protections: tuple[ExecutionOrder, ...],
+    entry_fills: tuple[ExecutionFill, ...],
+    venue: VenueAdapter,
+    now: datetime,
+) -> dict[str, object]:
+    """Reconcile one executed protection and confirm its peer is terminal."""
+    account, instrument = entry.account_id, entry.instrument_id
+    orders: list[tuple[ExecutionOrder, VenueOrderResult]] = []
+    for local in (entry, *protections):
+        if local.venue_order_id is None:
+            raise RuntimeError("protective recovery requires acknowledged orders")
+        observed = await venue.get_order(
+            account_id=account, instrument_id=instrument, venue_order_id=local.venue_order_id,
+        )
+        if (
+            observed is None
+            or observed.venue_order_id != local.venue_order_id
+            or observed.client_order_id != local.client_order_id
+            or observed.requested_quantity != local.requested_quantity
+        ):
+            raise RuntimeError("complete protective order observation is unavailable")
+        orders.append((local, observed))
+    opening = orders[0][1]
+    filled = tuple(pair for pair in orders[1:] if pair[1].state is VenueOrderState.FILLED)
+    if opening.state is not VenueOrderState.FILLED or len(filled) != 1:
+        raise RuntimeError("protective order observation requires exactly one complete exit")
+    protection, executed = filled[0]
+    cancelled = next((result for local, result in orders[1:] if local != protection), None)
+    if cancelled is not None and (
+        cancelled.state is not VenueOrderState.CANCELLED
+        or cancelled.filled_quantity != 0 or cancelled.average_fill_price is not None
+    ):
+        raise RuntimeError("peer protection must be confirmed cancelled without fills")
+    positions = tuple(
+        position for position in await venue.get_positions(account_id=account)
+        if position.instrument_id == instrument
+    )
+    if any(position.quantity for position in positions) or await venue.get_open_orders(
+        account_id=account, instrument_id=instrument,
+    ):
+        raise RuntimeError("protective replay requires a flat position and no open orders")
+    fills = await venue.get_fills(
+        account_id=account, instrument_id=instrument, since=entry.created_at,
+    )
+    if any(fill.venue_order_id not in (opening.venue_order_id, executed.venue_order_id)
+           for fill in fills):
+        raise RuntimeError("protective close has fills outside the opening and executed protection")
+    observed_at = max((now, *(fill.observed_at for fill in fills)))
+    entry_check = detect_reconciliation(
+        user_id=USER_ID, account_id=account, instrument_id=instrument,
+        source_state=ReconciliationSourceState.CURRENT, observed_at=observed_at,
+        local_orders=(entry,), venue_orders=(opening,), local_fills=entry_fills,
+        venue_fills=tuple(fill for fill in fills if fill.venue_order_id == opening.venue_order_id),
+        local_positions=(), venue_positions=(),
+    )
+    if entry_check.state is not ReconciliationResultState.MATCHED:
+        raise RuntimeError("protective close requires reconciled opening fills")
+    exit_fills = tuple(fill for fill in fills if fill.venue_order_id == protection.venue_order_id)
+    recorded = await FilledEntryPersistenceService(factory).record_protective_exit(
+        user_id=USER_ID,
+        order_id=protection.order_id,
+        venue_order=executed,
+        fills=exit_fills,
+        recorded_at=observed_at,
+        cancelled_protection=cancelled,
+    )
+    snapshot = await SqlAlchemyLocalReconciliationSnapshotProvider(factory).load(
+        user_id=USER_ID, account_id=account, instrument_id=instrument,
+    )
+    local_orders = tuple(order for order in snapshot.orders if order.group_id == entry.group_id)
+    local_ids = {order.order_id for order in local_orders}
+    local_fills = tuple(fill for fill in snapshot.fills if fill.order_id in local_ids)
+    local_positions = tuple(leg for leg in snapshot.positions if leg.group_id == entry.group_id)
+    result = await ReconciliationPassOrchestrator(RecordingEvidencePort()).run(
+        user_id=USER_ID,
+        account_id=account,
+        instrument_id=instrument,
+        source_state=ReconciliationSourceState.CURRENT,
+        observed_at=observed_at,
+        local_orders=local_orders,
+        venue_orders=tuple(result for _, result in orders),
+        local_fills=local_fills,
+        venue_fills=fills,
+        local_positions=local_positions,
+        venue_positions=positions,
+    )
+    if (
+        result.state is not ReconciliationResultState.MATCHED
+        or len(local_positions) != 1
+        or local_positions[0].status is not PositionLegStatus.CLOSED
+    ):
+        raise RuntimeError("post-protection reconciliation failed")
+    async with factory() as session:
+        events = await ExecutionLedgerRepository(session).list_for_order(
+            user_id=USER_ID, order_id=str(protection.order_id),
+        )
+    settlements = [
+        event.payload for event in events
+        if event.event_type == ExecutionLedgerEventType.GROUP_STATE_CHANGED.value
+        and event.payload.get("target_status") == PositionGroupStatus.CLOSED.value
+    ]
+    realized = settlements[0].get("realized_result") if len(settlements) == 1 else None
+    if not isinstance(realized, dict):
+        raise RuntimeError("protective close ledger result is unavailable")
+    close_reason = settlements[0]["reason"]
+    with localcontext() as context:
+        context.prec = 80
+        observed_exit_fee = sum((fill.fee for fill in exit_fills), Decimal("0"))
+    position = local_positions[0]
+    return {
+        "service": "nexus-v2-core",
+        "mode": "PHASE14_PROTECTIVE_RECOVERY_ONLY",
+        "startup_reconciliation": "RECOVERY_ONLY",
+        "strategy_execution_allowed": False,
+        "portfolio_risk": "NOT_EVALUATED",
+        "execution_state": ExecutionCoordinatorState.CLOSED.value,
+        "order_status": executed.state.value,
+        "post_execution_reconciliation": result.state.value,
+        "venue_writes": 0,
+        "real_exchange_writes": 0,
+        "production_authority": False,
+        "database_persistence": True,
+        "idempotent": not recorded,
+        "status": "RUNNING",
+        "protective_close": {
+            "case": {
+                "id": str(entry.group_id),
+                "symbol": instrument.native_symbol,
+                "close_reason": close_reason,
+                "exit_quantity": _decimal_text(executed.filled_quantity),
+                "exit_price": (
+                    _decimal_text(executed.average_fill_price)
+                    if executed.average_fill_price is not None else None
+                ),
+            },
+            "exit_fee": {
+                "currency": realized.get("currency"),
+                "booked": realized.get("exit_fees"),
+                "observed": _decimal_text(observed_exit_fee),
+            },
+            "peer_order": None if cancelled is None else {
+                "state": cancelled.state.value,
+                "filled_quantity": _decimal_text(cancelled.filled_quantity),
+            },
+        },
+        "shadow_evidence": {
+            "positions": {
+                "status": position.status.value,
+                "current_quantity": _decimal_text(position.current_quantity),
+            },
+            "fills_reconciliation": {
+                "fill_count": len(local_fills),
+                "post_execution_reconciliation": result.state.value,
+            },
+            "pnl_attribution": realized,
+            "order_intent": {
+                "order_type": protection.order_type.value,
+                "close_reason": close_reason,
+                "reduce_only": protection.reduce_only,
+            },
+        },
+    }
+
+
 def _shadow_evidence(
     *,
     plan: ExecutionPlan,
@@ -299,6 +532,7 @@ def _shadow_evidence(
     startup_state: str,
     final_state: str,
     venue_writes: int,
+    local_fills: tuple[ExecutionFill, ...] = (),
 ) -> dict[str, object]:
     leg = plan.legs[0]
     position = position_legs[0]
@@ -311,6 +545,23 @@ def _shadow_evidence(
         if requested == 0
         else filled / requested
     )
+    pnl: dict[str, object] = {
+        "realized_pnl": "0",
+        "unrealized_pnl": "0",
+        "fees": "0",
+        "funding": "0",
+        "net_pnl": "0",
+        "attribution_state": "NO_FILL",
+    }
+    if local_fills:
+        fees: dict[str, Decimal] = {}
+        for fill in local_fills:
+            if fill.fee_currency is not None:
+                fees[fill.fee_currency] = fees.get(fill.fee_currency, Decimal("0")) + fill.fee
+        pnl = {
+            "fees_by_currency": {currency: _decimal_text(fee) for currency, fee in fees.items()},
+            "attribution_state": "ENTRY_FEES_ONLY",
+        }
 
     return {
         "signals_intents": {
@@ -360,18 +611,11 @@ def _shadow_evidence(
         },
         "fills_reconciliation": {
             "filled_quantity": _decimal_text(filled),
-            "fill_count": 0,
+            "fill_count": len(local_fills),
             "startup_reconciliation": startup_state,
             "post_execution_reconciliation": final_state,
         },
-        "pnl_attribution": {
-            "realized_pnl": "0",
-            "unrealized_pnl": "0",
-            "fees": "0",
-            "funding": "0",
-            "net_pnl": "0",
-            "attribution_state": "NO_FILL",
-        },
+        "pnl_attribution": pnl,
         "execution_quality": {
             "order_status": order.status.value,
             "requested_quantity": _decimal_text(requested),
@@ -395,6 +639,7 @@ def _shadow_evidence(
             "errors": [],
         },
     }
+
 
 def _graph(
     run_id: str,
@@ -528,6 +773,25 @@ async def run() -> dict[str, object]:
                 "duplicate canonical execution order detected"
             )
 
+        observation_store = SqlAlchemyPhase14SimulatedVenueObservationStore(factory)
+        venue = Phase14PersistentSimulatedVenue(store=observation_store, user_id=USER_ID)
+        protective_orders = tuple(
+            item for item in existing_snapshot.orders
+            if item.group_id == group.group_id and item.reduce_only
+            and item.order_type in {OrderType.STOP_MARKET, OrderType.TAKE_PROFIT_MARKET}
+        )
+        if protective_orders:
+            if not matching_orders or len({item.order_type for item in protective_orders}) != len(
+                protective_orders
+            ):
+                raise RuntimeError("protective recovery requires distinct owned protections")
+            return await _recover_protective_close(
+                factory, entry=matching_orders[0], protections=protective_orders,
+                entry_fills=tuple(fill for fill in existing_snapshot.fills
+                                  if fill.order_id == matching_orders[0].order_id),
+                venue=venue, now=NOW,
+            )
+
         root_seeded = not matching_orders
 
         if root_seeded:
@@ -568,6 +832,7 @@ async def run() -> dict[str, object]:
                 "startup reconciliation blocked execution"
             )
 
+        planned_leg = plan.legs[0]
         request = PortfolioRiskRequest(
             intent_id=plan.intent_id,
             user_id=USER_ID,
@@ -575,12 +840,12 @@ async def run() -> dict[str, object]:
             strategy=plan.strategy,
             legs=(
                 RiskLegCandidate(
-                    leg_id=position_legs[0].leg_id,
-                    account_id=ACCOUNT,
-                    instrument_id=INSTRUMENT,
-                    side=TradeSide.BUY,
-                    quantity=Decimal("0.001"),
-                    reduce_only=False,
+                    leg_id=planned_leg.leg_id,
+                    account_id=planned_leg.account_id,
+                    instrument_id=planned_leg.instrument_id,
+                    side=planned_leg.side,
+                    quantity=planned_leg.quantity,
+                    reduce_only=planned_leg.reduce_only,
                     mark_price=Decimal("100"),
                     settlement_currency="USDT",
                     correlation_cluster="CRYPTO-MAJOR",
@@ -617,17 +882,6 @@ async def run() -> dict[str, object]:
                 f"risk blocked execution: {risk.reasons}"
             )
 
-        observation_store = (
-            SqlAlchemyPhase14SimulatedVenueObservationStore(
-                factory
-            )
-        )
-
-        venue = Phase14PersistentSimulatedVenue(
-            store=observation_store,
-            user_id=USER_ID,
-        )
-
         coordinator = SingleLegExecutionCoordinator(
             user_id=USER_ID,
             venue=venue,
@@ -641,21 +895,39 @@ async def run() -> dict[str, object]:
             now=NOW,
         )
 
-        if outcome.venue_result is None:
-            raise RuntimeError(
-                "execution/recovery produced no venue evidence"
+        local_fills: tuple[ExecutionFill, ...] = ()
+        venue_fills: tuple[VenueFill, ...] = ()
+        local_positions: tuple[PositionLeg, ...] = ()
+        venue_positions: tuple[VenuePosition, ...] = ()
+        venue_result = outcome.venue_result
+        if outcome.state is ExecutionCoordinatorState.OPEN:
+            venue_result, venue_fills = await record_completed_opening(
+                factory, user_id=USER_ID, order=order, venue=venue, recorded_at=NOW,
             )
-
-        # Persist the materialized local lifecycle after execution/recovery.
-        await CoreExecutionPersistenceService(
-            factory
-        ).persist_root(
-            plan=plan,
-            group=group,
-            position_legs=position_legs,
-            order=outcome.order,
-            recorded_at=NOW,
-        )
+            materialized = await snapshot_provider.load(
+                user_id=USER_ID, account_id=ACCOUNT, instrument_id=INSTRUMENT,
+            )
+            local_order = next(row for row in materialized.orders if row.order_id == order.order_id)
+            local_fills = tuple(row for row in materialized.fills if row.order_id == order.order_id)
+            local_positions = tuple(
+                row for row in materialized.positions if row.group_id == group.group_id
+            )
+            venue_positions = tuple(
+                row for row in await venue.get_positions(account_id=ACCOUNT)
+                if row.instrument_id == INSTRUMENT
+            )
+            position_legs = local_positions
+            outcome = replace(outcome, order=local_order, venue_result=venue_result)
+        else:
+            if venue_result is None or venue_result.filled_quantity:
+                raise RuntimeError("execution/recovery produced no supported venue evidence")
+            await CoreExecutionPersistenceService(factory).persist_root(
+                plan=plan,
+                group=group,
+                position_legs=position_legs,
+                order=outcome.order,
+                recorded_at=NOW,
+            )
 
         final = await reconciliation.run(
             user_id=USER_ID,
@@ -664,11 +936,11 @@ async def run() -> dict[str, object]:
             source_state=ReconciliationSourceState.CURRENT,
             observed_at=NOW,
             local_orders=(outcome.order,),
-            venue_orders=(outcome.venue_result,),
-            local_fills=(),
-            venue_fills=(),
-            local_positions=(),
-            venue_positions=(),
+            venue_orders=(venue_result,),
+            local_fills=local_fills,
+            venue_fills=venue_fills,
+            local_positions=local_positions,
+            venue_positions=venue_positions,
         )
 
         if final.state is not ReconciliationResultState.MATCHED:
@@ -685,6 +957,7 @@ async def run() -> dict[str, object]:
             startup_state="MATCHED",
             final_state=final.state.value,
             venue_writes=len(venue.submitted),
+            local_fills=local_fills,
         )
 
         return {

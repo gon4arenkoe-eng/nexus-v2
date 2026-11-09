@@ -36098,3 +36098,52 @@ Classification:
 - PRODUCTION_DEPLOY = NOT DONE
 - LIVE_AUTHORITY_EXPANSION = NONE
 - PRODUCTION_SAFETY = PASS
+
+## 2026-11-09 — Phase 14 protective-close CI candidate
+
+Evidence tag `NEXUS_V2_PHASE14_PROTECTIVE_CLOSE_CI_CANDIDATE_LOCAL_VERIFIED_20261109`.
+
+Status PARTIALLY VERIFIED. Local release-source verification is complete.
+Hosted release and GHCR digest are pending. `NEXUS_V2_SHADOW_PARITY_OK`
+remains OPEN.
+
+Checked the Phase 12 release gate, Phase 14 Master Plan and functional
+inventory, the approved public-repository exception in the Audit, and the
+previous protective-close and target-server evidence. The GitHub API reported
+the historical remote as public. Its current main was
+`5bbc39528d1154eb2f3e78e2b8155af155df247c`, with a successful release
+workflow run 39053106106 for that exact baseline. The user explicitly
+authorized publishing this Phase 14 candidate to the public remote on
+2026-11-09. The dry-run push reported that GitHub authentication was
+unavailable in this session.
+
+The isolated candidate ports the verified Phase 14 protective-close checks
+and their opening, settlement, and replay dependencies from r6 to that
+commit. The change is limited to nine source and test files and this Audit
+entry. It uses the existing release workflow and production schema head
+`f2c4e6a8b013`. It does not include the Windows installer or local UI
+and identity changes.
+
+- Linux Python 3.13.5 clean installation with the release test dependencies.
+  Baseline 1178 tests passed. Candidate 1198 passed, including 60 focused
+  and adjacent tests verified separately.
+- Full release mypy scope passed for 181 source files. A separate mypy check
+  passed for the three changed Phase 14 scripts. Compile, Python lint
+  E9/F, tracked diff, repository/dev baseline and release policy passed.
+- Two isolated PostgreSQL 16.4 paired protection replays at Alembic head
+  `f2c4e6a8b013` passed, with rollback of the injected failure, concurrent
+  and post-restart idempotency, nine Ledger events and one terminal result
+  per case. Real exchange writes were zero. The frozen legacy fee comparison
+  remained FAIL and the peer check PASS. Full parity was NOT_COMPARABLE.
+- Source patch SHA-256
+  `036c1c120a8016fb33515d483faaa48a6bc0cd84232e2f9b3460d112f548425c`.
+- PostgreSQL replay log SHA-256
+  `618224036ae5646a5944feb769ace3f408e04f47c7583314941851e6e4f758f6`.
+
+No hosted workflow, registry publication or target deployment occurred.
+SHADOW_ONLY / OBSERVE_ONLY. Restricted Live and Full Live DISABLED.
+AI direct exchange access BLOCKED.
+
+Next step is to publish the exact candidate through the existing
+`release-image.yml` workflow in the authorized GitHub repository and
+record the source SHA, workflow result and GHCR digest.
