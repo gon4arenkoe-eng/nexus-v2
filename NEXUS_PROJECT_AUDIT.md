@@ -36147,3 +36147,291 @@ AI direct exchange access BLOCKED.
 Next step is to publish the exact candidate through the existing
 `release-image.yml` workflow in the authorized GitHub repository and
 record the source SHA, workflow result and GHCR digest.
+
+## NEXUS_V2_PHASE14_SIGNAL_INPUT_COMPARISON_20261111
+
+Status: PARTIALLY VERIFIED.
+
+Phase 14, end-to-end simulation and shadow comparison.
+Gate `NEXUS_V2_SHADOW_PARITY_OK` remains OPEN.
+
+Prior verified local close evidence: `NEXUS_V2_PHASE14_SHARED_STOP_LOSS_LOCAL_VERIFIED_20261110`.
+Evidence: `NEXUS-Phase14-Shared-StopLoss-Evidence-20261110.json`,
+SHA256 `b63f8424c6a2b73b517843eaf479a4be96f2f10ec3323e1a0e6e69b0abd30df2`.
+
+### Scope and result
+
+Compared the signal path on one shared simulated BTC perpetual market input
+using the archived legacy image and V2 release
+`ca0abbc866f2bffcd0a913bab242f57770126512`.
+Both isolated processes consumed the same 80 closed 5-minute candles.
+Input SHA256 `6a85fc3ef8389f59b64e9a09f21a7e515eaeff58adcacd3a197b55d8afb564ec`.
+
+- Legacy MarketAgent and SignalAgent produced one `SELL` signal for
+  `fair_value_gap` in `TREND_DOWN`, with confidence `0.75`, decision score
+  `0.774754`, entry `100`, stop `101.505` and target `98.50240484`.
+- V2 MarketContextBuilder classified the same candles as `TRENDING_DOWN`.
+  The Phase 7 catalog maps the legacy strategy to the liquidity and
+  microstructure family under `MERGE_CONSOLIDATE` and `RESEARCH_ONLY`.
+  The release has no runnable Core strategy plugin for the scenario.
+  Candidate signal and TradeIntent evidence is unavailable.
+- The comparator returned `signals_intents = NOT_COMPARABLE`. The reference
+  loader returned `UNAVAILABLE` for the simulated source state.
+
+### Verification
+
+86 focused and adjacent tests passed. Probe compilation and git diff check
+passed. Both captures used read-only mounts and isolated network namespaces.
+Actual venue writes were zero. Production authority was false.
+
+Evidence: `NEXUS-Phase14-Signal-Comparison-20261111.json`.
+SHA256 `8ce325d8f5cdcf63bedf033a63aa2a23a98fcf7f38cee2239a260b29c6b50100`.
+
+### Next
+
+Implement the tested market-structure scenario in a research-only V2 strategy
+plugin that emits a canonical TradeIntent for the shared fixture.
+
+## NEXUS_V2_PHASE14_FVG_RESEARCH_INTENT_REPLAY_VERIFIED_20261111
+
+Status: DONE / TEST VERIFIED for the research module and shared local replay.
+Phase 14 gate `NEXUS_V2_SHADOW_PARITY_OK` remains OPEN.
+
+### Implementation
+
+Added `FairValueGapResearchStrategy` to the existing liquidity and
+microstructure family as version `0.2.0-research` in
+`phase7-research-v2`. The catalog retains all earlier family versions.
+The new version uses the existing StrategyRuntime and allocation interface.
+Its manifest records the LF-normalized source SHA256
+`ee2b8878ed1e5201959fabdcea127356201f12612365de2e8f450167cd96f3d0`.
+
+The scenario consumes typed closed candles in chronological order. It waits
+for a contiguous, current ten-candle window and checks ingestion time to
+prevent use of unavailable data. The bound user, account, and instrument
+scope each opening intent. The deterministic identifier permits the same
+result when the candle is evaluated again. Position size is delegated to
+allocation. The entry, stop, and target are signal metadata for research.
+
+The Phase 7 benchmark's Hummingbot controller and NautilusTrader bar
+references were reviewed for the signal/action boundary and timestamped
+market input. The plugin uses NEXUS contracts and the archived scenario's
+decision rule. It adds no external dependencies.
+
+### Evidence
+
+Exact base release `ca0abbc866f2bffcd0a913bab242f57770126512`.
+Re-ran the archived image and the new V2 strategy in independent read-only,
+network-isolated processes. Both used the same 80 closed five-minute
+BTC-USDT candles with input SHA256
+`6a85fc3ef8389f59b64e9a09f21a7e515eaeff58adcacd3a197b55d8afb564ec`.
+
+The archived signal and V2 intent agree on `SELL`, entry `100`, stop
+`101.505`, target `98.50240484`, and confidence `0.75`. Backtest and
+shadow simulation produced the same V2 `OPEN` intent
+`8187fc75-3fd2-5a43-8fdd-e7a9df7da4a0` with quantity unallocated.
+The comparison is simulated and scoped to the signal and levels for this
+one case.
+
+Focused and adjacent tests passed (93). Full regression passed (1205)
+with loopback HTTP available for integration tests. Compile, lint of the
+changed Python files, mypy (182 source files), release policy checks and
+`git diff --check` passed. There were zero real venue writes in the replay.
+The manifest is `RESEARCH_ONLY`. Production authority is disabled.
+
+### Next
+
+Compare the portfolio-risk decision for this shared research intent with
+the archived formulaic risk calculation on the same synthetic input.
+
+## NEXUS_V2_PHASE14_FVG_FORMULAIC_RISK_REPLAY_20261111
+
+Status: PARTIALLY VERIFIED for risk decision comparison.
+Phase 14 gate `NEXUS_V2_SHADOW_PARITY_OK` remains OPEN.
+Operator evidence for the previous FVG step records
+`FVG_PATCH=APPLIED`, 35 tests passed, and `FVG_WINDOWS=PASS`.
+
+### Shared input and results
+
+The exact archived AIRiskAgent and the working V2 PortfolioRiskEngine
+ran in independent network-isolated processes. Both produced a short
+signal from the same 80 closed BTC-USDT candles. The scenario used
+10,000 USDT equity, empty position and trade history, and a proposed
+notional of 1,000 USDT. At the fixture price of 100 USDT the proposal
+quantity was 10. The legacy execution code divides notional by price
+and passes leverage separately.
+
+- At requested leverage 10, legacy formulaic risk returned `APPROVED`.
+  V2 returned `BLOCKED` with reason `LEVERAGE`, applying the existing
+  Phase 14 simulation profile's maximum leverage of 5.
+- At requested leverage 5, both returned `APPROVED` for the same notional
+  and quantity.
+
+Legacy formulaic risk calculated a stop of 102 and target of 96 in both
+cases. The V2 strategy signal carries its own suggested levels of
+101.505 and 98.50240484. The PortfolioRisk decision evaluates the supplied
+proposal and returns admission and projected portfolio metrics.
+The V2 harness supplied the proposed size and leverage from the shared
+fixture and used the existing simulation-only `AllowSingleLegPolicy`.
+The V2 sizing path and protective-level policy still require verification.
+Historical AI risk parity remains `NOT_COMPARABLE`.
+
+### Evidence
+
+Market fixture SHA256
+`6a85fc3ef8389f59b64e9a09f21a7e515eaeff58adcacd3a197b55d8afb564ec`.
+Risk fixture SHA256
+`d4ff24faa5b36d20b5ea91008237c663e7daf831e3531950b117c0dda1f3cb35`.
+The legacy risk agent used an in-memory database with three read queries
+per case. Focused and adjacent tests passed (90). Probe compilation and
+`git diff --check` passed. The replay performed zero real venue writes
+and used no production authority.
+
+Evidence `NEXUS-Phase14-Risk-Comparison-20261111.json`,
+SHA256 `b33e46e2a6391444fb7c291333073f069342625e3945dbeec9c9cdb6e5024dea`.
+
+### Next
+
+Wire deterministic sizing of the research intent into the V2 portfolio
+risk proposal and verify the resulting proposal on the shared fixture.
+
+## NEXUS_V2_PHASE14_SINGLE_LEG_SIZING_REPLAY_VERIFIED_20261111
+
+Status: DONE / TEST VERIFIED for deterministic single-leg sizing in the
+shared research scenario.
+Phase 14 gate `NEXUS_V2_SHADOW_PARITY_OK` remains OPEN.
+Prior evidence includes `FVG_WINDOWS=PASS` with 35 tests and
+`NEXUS_V2_PHASE14_FVG_FORMULAIC_RISK_REPLAY_20261111`.
+
+### Implementation
+
+`SingleLegNotionalAllocation` implements the existing allocation port
+used by StrategyRuntime. It uses the configured fraction of available
+settlement balance and the close of an eligible reference candle. The
+quantity is floored to the instrument's size increment with exact
+arithmetic. It checks user, account, instrument, and observation freshness.
+A previously allocated quantity must fit the same budget and increment.
+The allocator builds a typed PortfolioRiskRequest from the same price
+and quantity. Leverage remains a separate input checked by PortfolioRisk.
+
+Scope is a single opening leg with quantity measured in base-asset units.
+References reviewed were the LEAN PortfolioTarget allocation flow and
+NautilusTrader instrument size increments. The notional rule follows the
+archived AIRiskAgent and ExecutionAgent behavior. The code uses existing
+NEXUS contracts and Python standard-library arithmetic.
+
+### Evidence
+
+Replayed the same 80 closed five-minute BTC-USDT candles in independent
+read-only, network-isolated legacy and V2 processes.
+Market fixture SHA256
+`6a85fc3ef8389f59b64e9a09f21a7e515eaeff58adcacd3a197b55d8afb564ec`.
+Risk fixture SHA256
+`d4ff24faa5b36d20b5ea91008237c663e7daf831e3531950b117c0dda1f3cb35`.
+
+The configured fraction was 0.10, available balance 10,000 USDT, reference
+close 100, and simulated quantity increment 0.001. V2 automatically
+produced a SELL opening intent with quantity 10 and notional 1,000 USDT.
+This matches archived formulaic sizing. Backtest and shadow produced
+equal intents. The existing simulated PortfolioRisk profile approved
+at leverage 5 and blocked at leverage 10 with reason `LEVERAGE`.
+The tested profile uses its simulation-only single-leg approval port.
+
+Focused and adjacent tests passed (123). Full regression passed (1213).
+Compile, changed-file lint, mypy (183 source files), and
+`git diff --check` passed. There were zero real venue writes.
+The scenario is `RESEARCH_ONLY` with production authority disabled.
+
+### Next
+
+Run the automatically sized FVG intent through simulated order execution
+and reconciliation using the existing Phase 14 execution path.
+
+## NEXUS_V2_PHASE14_FVG_SIZED_EXECUTION_REPLAY_VERIFIED_20261111
+
+Status: DONE / TEST VERIFIED for the shared local FVG execution scenario.
+Phase 14 gate `NEXUS_V2_SHADOW_PARITY_OK` remains OPEN.
+Windows operator evidence confirms `SIZING_PATCH=APPLIED`,
+43 tests passed, and `SIZING_INSTALL=PASS`.
+
+### Scope and observed result
+
+The same 80 closed five-minute BTC-USDT candles produced the existing
+research intent and automatic quantity 10. PortfolioRisk approved the
+1,000 USDT proposal at the simulated leverage of 5. The replay harness
+mapped the approved intent to the existing Phase 14 plan, position,
+and order contracts. The BingX V2 adapter used an in-memory replay
+transport and a temporary PostgreSQL database.
+
+Startup reconciliation was `MATCHED`. The simulated SELL order was
+accepted and recovered as `FILLED` at 99.9 after recreating the
+coordinator and opening a fresh database connection. A single opening
+fill and a short position of 10 were persisted. Reconciliation of
+orders, fills and positions was `MATCHED`.
+
+The harness supplied the archived formulaic protection levels 102 and
+96. The simulated stop at 102 closed all 10 units. The peer take-profit
+order was confirmed cancelled with zero fills. PostgreSQL contained
+two fills and nine execution Ledger events. The result recorded entry
+fee 0.4995 USDT, exit fee 0.51 USDT, and PnL after fees -22.0095 USDT.
+Funding was unobserved. A repeated close recovery was idempotent,
+and the final reconciliation was `MATCHED` with zero remaining position.
+
+### Verification
+
+PostgreSQL 16.4 migrated to `f2c4e6a8b013` in a temporary cluster,
+with access restricted to its loopback endpoint in the replay process.
+The database was stopped after verification. 96 focused and adjacent
+tests passed. Probe compilation and `git diff --check` passed.
+The runtime remained `RESEARCH_ONLY` with zero real exchange writes
+and production authority disabled.
+
+Evidence `NEXUS-Phase14-FVG-Execution-20261111.json`,
+SHA256 `1768abb66b71eab6d7764f839abfc66821f564f25389ecbc94d3b957a7ba86ae`.
+
+### Next
+
+Prepare a single reproducible test build for the sustained Phase 14 run
+on the runtime host using the verified sizing and execution scenario.
+
+## NEXUS_V2_PHASE14_FVG_TEST_RELEASE_CANDIDATE_20261111
+
+Status: PARTIALLY VERIFIED for the test release. Local source and replay
+verification are complete. GitHub Actions, the resulting GHCR digest,
+and the sustained runtime-host run are pending.
+Phase 14 gate `NEXUS_V2_SHADOW_PARITY_OK` remains OPEN.
+
+### Scope
+
+The candidate combines the verified FVG research plugin, single-leg
+allocation, portfolio risk, simulated execution and reconciliation.
+`scripts.phase14_fvg_runtime` runs the same pinned 80-candle and risk
+fixtures used by the local execution proof. The existing replay
+transport and Phase 14 canonical execution services are reused.
+Each cycle starts with a newly migrated test database and removes it
+after the result is captured. The continuous mode waits 60 seconds
+between cycles by default and stops after the current cycle on SIGTERM.
+Output records `SIMULATED` provenance.
+
+The deployment manifest uses an internal Compose network, a separate
+PostgreSQL service and immutable image references. The release workflow
+runs two complete FVG cycles before the existing image publish job.
+The runtime host receives the verified image by digest.
+
+### Evidence
+
+Two local PostgreSQL 16.4 cycles matched the prior opening, stop and
+Ledger evidence. Reconciliation was `MATCHED`, with nine Ledger events,
+two fills and zero real exchange writes. The runtime propagated an
+injected failure and removed its test database. Continuous mode stopped
+cleanly on SIGTERM. Zero disposable databases remained.
+
+Full regression passed (1213). Compile, changed-file lint, mypy
+(186 source files), release policy, Compose structure and Git diff
+checks passed. Test scope is `RESEARCH_ONLY` with production authority
+disabled. Current legacy/reference parity evidence remains required.
+
+### Next
+
+Publish the exact candidate tag through the existing GitHub Actions
+release workflow and verify the resulting GHCR digest.

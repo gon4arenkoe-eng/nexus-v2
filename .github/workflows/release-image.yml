@@ -29,6 +29,18 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    services:
+      fvg-replay-db:
+        image: docker.io/library/postgres@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        env:
+          POSTGRES_USER: nexus_fvg
+          POSTGRES_DB: nexus_fvg_control
+          POSTGRES_PASSWORD: ci-fvg-replay
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexus_fvg -d nexus_fvg_control"
+          --health-interval 5s --health-timeout 3s --health-retries 12
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -48,9 +60,16 @@ jobs:
       - name: Static checks
         run: |
           python -m mypy apps packages infra adapters workers --explicit-package-bases
+          python -m mypy scripts/phase14_fvg_replay.py scripts/phase14_fvg_runtime.py scripts/phase14_replay_transport.py --explicit-package-bases
 
       - name: Full regression
         run: python -m pytest -q --tb=short
+
+      - name: Verify two complete FVG execution replays
+        env:
+          NEXUS_PHASE14_FVG_DATABASE_URL: postgresql+asyncpg://nexus_fvg@127.0.0.1:15432/nexus_fvg_control
+          NEXUS_PHASE14_FVG_DB_PASSWORD: ci-fvg-replay
+        run: python -m scripts.phase14_fvg_runtime --cycles 2 --interval-seconds 0
 
       - name: Release foundation policy check
         run: python infra/github/release_pipeline_check.py

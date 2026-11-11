@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
 
+from apps.core.application.fair_value_gap import FairValueGapResearchStrategy
 from apps.core.domain.intents import TradeIntent
 from apps.core.domain.strategy_portfolio import (
     LegacyStrategyDisposition,
@@ -287,7 +288,7 @@ CANONICAL_FAMILY_SHORTLIST: tuple[StrategyFamily, ...] = tuple(
 
 
 RESEARCH_STRATEGY_CATALOG = StrategyCatalog(
-    catalog_version="phase7-research-v1",
+    catalog_version="phase7-research-v2",
     entries=tuple(
         StrategyManifest(
             strategy_id=f"family:{family.value.lower()}",
@@ -307,6 +308,27 @@ RESEARCH_STRATEGY_CATALOG = StrategyCatalog(
             metadata={"production_activation": "not-approved"},
         )
         for family in CANONICAL_FAMILY_SHORTLIST
+    ) + (
+        StrategyManifest(
+            strategy_id=FairValueGapResearchStrategy.strategy_id,
+            version=FairValueGapResearchStrategy.version,
+            family=StrategyFamily.LIQUIDITY_MICROSTRUCTURE,
+            hypothesis="Evaluate continuation after a three-candle gap.",
+            parameter_schema_version="1",
+            data_requirements=("closed-ohlcv",),
+            risk_requirements=("portfolio-risk-v2",),
+            artifact_hash=(
+                "sha256:"
+                "ee2b8878ed1e5201959fabdcea127356"
+                "201f12612365de2e8f450167cd96f3d0"
+            ),
+            validation_evidence=(),
+            activation_state=StrategyActivationState.RESEARCH_ONLY,
+            metadata={
+                "production_activation": "not-approved",
+                "scenario": "fair_value_gap",
+            },
+        ),
     ),
 )
 

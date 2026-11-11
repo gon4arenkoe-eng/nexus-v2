@@ -167,8 +167,15 @@ def test_every_family_has_reference_benchmark() -> None:
 
 
 def test_research_catalog_is_versioned_and_not_live_approved() -> None:
-    assert RESEARCH_STRATEGY_CATALOG.catalog_version == "phase7-research-v1"
-    assert len(RESEARCH_STRATEGY_CATALOG.entries) == 7
+    assert RESEARCH_STRATEGY_CATALOG.catalog_version == "phase7-research-v2"
+    assert {
+        entry.family for entry in RESEARCH_STRATEGY_CATALOG.entries
+    } == set(CANONICAL_FAMILY_SHORTLIST)
+    for family in CANONICAL_FAMILY_SHORTLIST:
+        entry = RESEARCH_STRATEGY_CATALOG.get(
+            f"family:{family.value.lower()}", "0.1.0-research"
+        )
+        assert entry.family is family
     assert all(
         entry.activation_state is StrategyActivationState.RESEARCH_ONLY
         for entry in RESEARCH_STRATEGY_CATALOG.entries

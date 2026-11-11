@@ -1,0 +1,17 @@
+{
+  "kind": "SIMULATED",
+  "market_input_sha256": "6a85fc3ef8389f59b64e9a09f21a7e515eaeff58adcacd3a197b55d8afb564ec",
+  "user_id": 7,
+  "account_value": 1,
+  "equity_usdt": "10000",
+  "historical_trades": 0,
+  "open_positions": 0,
+  "position_notional_pct": "10",
+  "legacy_stop_loss_pct": "2",
+  "legacy_take_profit_pct": "4",
+  "legacy_daily_loss_limit_usdt": "500",
+  "legacy_max_positions": 5,
+  "leverage_cases": [10, 5],
+  "available_liquidity_notional_usdt": "100000",
+  "expected_slippage_bps": "1"
+}

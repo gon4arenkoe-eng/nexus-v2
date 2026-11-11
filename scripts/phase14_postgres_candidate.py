@@ -357,6 +357,7 @@ async def record_completed_opening(
 async def _recover_protective_close(
     factory: async_sessionmaker[AsyncSession],
     *,
+    user_id: int,
     entry: ExecutionOrder,
     protections: tuple[ExecutionOrder, ...],
     entry_fills: tuple[ExecutionFill, ...],
@@ -407,7 +408,7 @@ async def _recover_protective_close(
         raise RuntimeError("protective close has fills outside the opening and executed protection")
     observed_at = max((now, *(fill.observed_at for fill in fills)))
     entry_check = detect_reconciliation(
-        user_id=USER_ID, account_id=account, instrument_id=instrument,
+        user_id=user_id, account_id=account, instrument_id=instrument,
         source_state=ReconciliationSourceState.CURRENT, observed_at=observed_at,
         local_orders=(entry,), venue_orders=(opening,), local_fills=entry_fills,
         venue_fills=tuple(fill for fill in fills if fill.venue_order_id == opening.venue_order_id),
@@ -417,7 +418,7 @@ async def _recover_protective_close(
         raise RuntimeError("protective close requires reconciled opening fills")
     exit_fills = tuple(fill for fill in fills if fill.venue_order_id == protection.venue_order_id)
     recorded = await FilledEntryPersistenceService(factory).record_protective_exit(
-        user_id=USER_ID,
+        user_id=user_id,
         order_id=protection.order_id,
         venue_order=executed,
         fills=exit_fills,
@@ -425,14 +426,14 @@ async def _recover_protective_close(
         cancelled_protection=cancelled,
     )
     snapshot = await SqlAlchemyLocalReconciliationSnapshotProvider(factory).load(
-        user_id=USER_ID, account_id=account, instrument_id=instrument,
+        user_id=user_id, account_id=account, instrument_id=instrument,
     )
     local_orders = tuple(order for order in snapshot.orders if order.group_id == entry.group_id)
     local_ids = {order.order_id for order in local_orders}
     local_fills = tuple(fill for fill in snapshot.fills if fill.order_id in local_ids)
     local_positions = tuple(leg for leg in snapshot.positions if leg.group_id == entry.group_id)
     result = await ReconciliationPassOrchestrator(RecordingEvidencePort()).run(
-        user_id=USER_ID,
+        user_id=user_id,
         account_id=account,
         instrument_id=instrument,
         source_state=ReconciliationSourceState.CURRENT,
@@ -452,7 +453,7 @@ async def _recover_protective_close(
         raise RuntimeError("post-protection reconciliation failed")
     async with factory() as session:
         events = await ExecutionLedgerRepository(session).list_for_order(
-            user_id=USER_ID, order_id=str(protection.order_id),
+            user_id=user_id, order_id=str(protection.order_id),
         )
     settlements = [
         event.payload for event in events
@@ -678,10 +679,21 @@ def _graph(
         created_at=NOW,
     )
 
+    return opening_root(plan, group_id=f"{run_id}-group")
+
+
+def opening_root(
+    plan: ExecutionPlan, *, group_id: str,
+) -> tuple[ExecutionPlan, PositionGroup, tuple[PositionLeg, ...], ExecutionOrder]:
+    """Create the initial position and order for one opening execution plan."""
+    if plan.shape is not TradeIntentShape.SINGLE_LEG or plan.legs[0].reduce_only:
+        raise ValueError("single-leg opening plan required")
+    (leg,) = plan.legs
+    now = plan.created_at
     group = PositionGroup(
-        group_id=f"{run_id}-group",
+        group_id=group_id,
         plan_id=plan.plan_id,
-        user_id=USER_ID,
+        user_id=plan.user_id,
         shape=plan.shape,
         strategy=plan.strategy,
         strategy_version=plan.strategy_version,
@@ -689,17 +701,16 @@ def _graph(
         status=PositionGroupStatus.PENDING,
         opened_at=None,
         closed_at=None,
-        created_at=NOW,
-        updated_at=NOW,
+        created_at=now,
+        updated_at=now,
     )
-
     position_leg = PositionLeg(
         group_id=group.group_id,
-        leg_id=leg_id,
-        account_id=ACCOUNT,
-        instrument_id=INSTRUMENT,
-        side=TradeSide.BUY,
-        target_quantity=Decimal("0.001"),
+        leg_id=leg.leg_id,
+        account_id=leg.account_id,
+        instrument_id=leg.instrument_id,
+        side=leg.side,
+        target_quantity=leg.quantity,
         filled_quantity=Decimal("0"),
         current_quantity=Decimal("0"),
         average_entry_price=None,
@@ -707,25 +718,24 @@ def _graph(
         status=PositionLegStatus.PENDING,
         opened_at=None,
         closed_at=None,
-        created_at=NOW,
-        updated_at=NOW,
+        created_at=now,
+        updated_at=now,
     )
-
     order = ExecutionOrder(
-        order_id=order_id,
+        order_id=leg.order_id,
         plan_id=plan.plan_id,
         group_id=group.group_id,
-        leg_id=leg_id,
-        account_id=ACCOUNT,
-        instrument_id=INSTRUMENT,
-        client_order_id=client_order_id,
+        leg_id=leg.leg_id,
+        account_id=leg.account_id,
+        instrument_id=leg.instrument_id,
+        client_order_id=leg.client_order_id,
         venue_order_id=None,
-        side=OrderSide.BUY,
-        order_type=OrderType.LIMIT,
-        requested_quantity=Decimal("0.001"),
+        side=OrderSide(leg.side.value),
+        order_type=leg.order_type,
+        requested_quantity=leg.quantity,
         filled_quantity=Decimal("0"),
         average_fill_price=None,
-        limit_price=Decimal("100"),
+        limit_price=leg.limit_price,
         reduce_only=False,
         status=ExecutionOrderStatus.PENDING,
         rejection_reason=None,
@@ -733,10 +743,9 @@ def _graph(
         accepted_at=None,
         filled_at=None,
         cancelled_at=None,
-        created_at=NOW,
-        updated_at=NOW,
+        created_at=now,
+        updated_at=now,
     )
-
     return plan, group, (position_leg,), order
 
 
@@ -786,7 +795,7 @@ async def run() -> dict[str, object]:
             ):
                 raise RuntimeError("protective recovery requires distinct owned protections")
             return await _recover_protective_close(
-                factory, entry=matching_orders[0], protections=protective_orders,
+                factory, user_id=USER_ID, entry=matching_orders[0], protections=protective_orders,
                 entry_fills=tuple(fill for fill in existing_snapshot.fills
                                   if fill.order_id == matching_orders[0].order_id),
                 venue=venue, now=NOW,

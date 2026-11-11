@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -14,7 +13,7 @@ from sqlalchemy.types import TypeDecorator
 
 from adapters.bingx.venue import BingXDemoConfig, BingXVenueAdapter
 from apps.core.application.execution_coordinator import SingleLegExecutionCoordinator
-from apps.core.application.legacy_reference_replay import ReplayBingXClient, ReplayScenario
+from apps.core.application.legacy_reference_replay import ReplayScenario
 from apps.core.application.reconciliation_orchestrator import ReconciliationPassOrchestrator
 from apps.core.domain.execution_orders import ExecutionOrderStatus
 from apps.core.domain.intents import TradeSide
@@ -50,6 +49,7 @@ from packages.contracts.identities import (
     AccountId, ClientOrderId, InstrumentId, VenueId, VenueOrderId,
 )
 from scripts import phase14_postgres_candidate as candidate
+from scripts.phase14_replay_transport import BingXReplayTransport
 from scripts.phase14_postgres_candidate import (
     INSTRUMENT,
     USER_ID,
@@ -69,11 +69,11 @@ LEGACY_ENTRY_PRICE = Decimal("99.9")
 FEE_RATE = Decimal("0.0005")
 
 
-class ReplayTransport:
+class ReplayTransport(BingXReplayTransport):
     """Bridge only the in-memory replay client to BingX response shapes."""
 
     def __init__(self) -> None:
-        self.replay = ReplayBingXClient(ReplayScenario(
+        super().__init__(ReplayScenario(
             as_of=NOW,
             contracts=({"symbol": VENUE_SYMBOL, "pricePrecision": 1, "quantityPrecision": 3},),
             market_tickers_24h=(),
@@ -82,70 +82,6 @@ class ReplayTransport:
             balance={"USDT": 10000},
             commission_rate=float(FEE_RATE),
         ))
-        self.client_order_ids: dict[str, str] = {}
-
-    async def request(
-        self, method: str, path: str, params: Mapping[str, str],
-    ) -> Mapping[str, object]:
-        route = (method, path)
-        if route == ("POST", "/openApi/swap/v2/trade/order"):
-            if params["type"] in {"STOP_MARKET", "TAKE_PROFIT_MARKET"}:
-                trigger = float(params["stopPrice"])
-                assert params["side"] == ("BUY" if params["positionSide"] == "SHORT" else "SELL")
-                protection = await self.replay.set_stop_loss_take_profit(
-                    params["symbol"], params["positionSide"], float(params["quantity"]),
-                    stop_loss=trigger if params["type"] == "STOP_MARKET" else None,
-                    take_profit=trigger if params["type"] == "TAKE_PROFIT_MARKET" else None,
-                )
-                order_id = str(protection[0]["result"]["data"]["orderId"])
-            else:
-                result = await self.replay.place_order(
-                    symbol=params["symbol"],
-                    side=params["side"],
-                    size=float(params["quantity"]),
-                    order_type=params["type"],
-                    position_side=params["positionSide"],
-                )
-                order_id = str(result["order_id"])
-            self.client_order_ids[order_id] = params["clientOrderId"]
-            data: object = {"orderId": order_id}
-        elif route == ("GET", "/openApi/swap/v2/trade/order"):
-            order_id = params["orderId"]
-            row = await self.replay.get_order(params["symbol"], order_id)
-            data = {**row, "clientOrderId": self.client_order_ids[order_id]}
-        elif route == ("GET", "/openApi/swap/v2/trade/openOrders"):
-            data = [
-                {**row, "clientOrderId": self.client_order_ids[row["orderId"]]}
-                for row in await self.replay.get_open_orders(params.get("symbol"))
-            ]
-        elif route == ("GET", "/openApi/swap/v2/trade/allFillOrders"):
-            data = [
-                {
-                    "orderId": row["order_id"],
-                    "tradeId": f"simulated-trade-{index}",
-                    "symbol": row["symbol"],
-                    "side": row["side"],
-                    "quantity": row["size"],
-                    "price": row["price"],
-                    "commission": row["commission"],
-                    "commissionAsset": "USDT",
-                    "time": int(datetime.fromisoformat(row["filled_at"]).timestamp() * 1000),
-                }
-                for index, row in enumerate(self.replay.fills, start=1)
-            ]
-        elif route == ("GET", "/openApi/swap/v2/user/positions"):
-            data = [
-                {
-                    "symbol": row["symbol"],
-                    "positionSide": row["positionSide"],
-                    "positionAmt": row["size"],
-                    "entryPrice": row["entry_price"],
-                }
-                for row in await self.replay.get_positions()
-            ]
-        else:
-            raise AssertionError(f"unexpected offline replay request {route}")
-        return {"code": 0, "data": data}
 
 
 class SQLiteUTCDateTime(TypeDecorator):
