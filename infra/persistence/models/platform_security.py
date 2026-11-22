@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Text
+from sqlalchemy import (
+    BigInteger, Boolean, DateTime, ForeignKeyConstraint, Index, Integer,
+    String, Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.persistence.base import PersistenceBase
@@ -23,6 +26,60 @@ class WorkspaceMembershipModel(PersistenceBase):
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class ExternalIdentityBindingModel(PersistenceBase):
+    """Tenant-scoped mapping from a verified OIDC identity to membership."""
+
+    __tablename__ = "external_identity_bindings"
+    workspace_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    issuer: Mapped[str] = mapped_column(String(500), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_by_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    revoked_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "user_id"],
+            [
+                "workspace_memberships.workspace_id",
+                "workspace_memberships.user_id",
+            ],
+            name="fk_external_identity_membership",
+        ),
+        Index(
+            "uq_external_identity_user_active",
+            "workspace_id", "user_id", unique=True,
+            sqlite_where=(active.is_(True)),
+            postgresql_where=(active.is_(True)),
+        ),
+    )
+
+
+class ExternalIdentityBindingAuditModel(PersistenceBase):
+    """Immutable audit record for administrative identity-binding changes."""
+
+    __tablename__ = "external_identity_binding_audit"
+    audit_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(500), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    old_state_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_state_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ResourceOwnershipModel(PersistenceBase):

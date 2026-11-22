@@ -3,29 +3,28 @@ from __future__ import annotations
 
 from infra.persistence.models.platform_security import (
     SubscriptionModel,
-    ProductPlanVersionModel,
     EntitlementOverrideModel,
 )
 from packages.contracts.product_access import (
-    EntitlementOverride,
-    FeatureKey,
-    PlanVersion,
-    QuotaDefinition,
-    Subscription,
+    EntitlementOverride, FeatureKey, QuotaDefinition, Subscription,
     SubscriptionState,
 )
 
 from datetime import UTC, datetime
 from typing import Any, cast
 import json
+from uuid import uuid4
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.persistence.models.platform_security import (
     AuditEventModel,
     BillingEventModel,
     EncryptedSecretModel,
+    ExternalIdentityBindingModel,
+    ExternalIdentityBindingAuditModel,
     ProductPlanModel,
     ProductPlanVersionModel,
     QuotaUsageModel,
@@ -71,9 +70,91 @@ def _first_model_attr(
         "missing model attribute: "
         + ", ".join(names)
     )
+
+
 class PlatformSecurityRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def get_external_identity_binding(
+        self,
+        *,
+        workspace_id: str,
+        issuer: str,
+        subject: str,
+    ) -> tuple[str, int] | None:
+        """Return the active tenant binding, rejecting ambiguous lookups."""
+        statement = select(ExternalIdentityBindingModel).where(
+            ExternalIdentityBindingModel.workspace_id == workspace_id,
+            ExternalIdentityBindingModel.issuer == issuer,
+            ExternalIdentityBindingModel.subject == subject,
+            ExternalIdentityBindingModel.active.is_(True),
+        )
+        try:
+            result = await self._session.execute(statement)
+            model = result.scalar_one_or_none()
+        except MultipleResultsFound as exc:
+            raise RuntimeError("ambiguous external identity binding") from exc
+        if model is None:
+            return None
+        return model.workspace_id, model.user_id
+
+    async def create_external_identity_binding(
+        self, *, workspace_id: str, issuer: str, subject: str,
+        user_id: int, actor_user_id: int, occurred_at: datetime,
+    ) -> None:
+        """Insert a tenant binding and its audit row atomically."""
+        self._session.add(ExternalIdentityBindingModel(
+            workspace_id=workspace_id, issuer=issuer, subject=subject,
+            user_id=user_id, active=True, created_by_user_id=actor_user_id,
+            created_at=occurred_at,
+        ))
+        self._session.add(ExternalIdentityBindingAuditModel(
+            audit_id=f"binding:{uuid4().hex}",
+            workspace_id=workspace_id, issuer=issuer, subject=subject,
+            action="CREATE", actor_user_id=actor_user_id,
+            occurred_at=occurred_at, old_state_json=None,
+            new_state_json=json.dumps(
+                {"workspace_id": workspace_id, "issuer": issuer,
+                 "subject": subject, "user_id": user_id, "active": True},
+                sort_keys=True, separators=(",", ":"),
+            ),
+        ))
+
+    async def revoke_external_identity_binding(
+        self, *, workspace_id: str, issuer: str, subject: str,
+        actor_user_id: int, occurred_at: datetime,
+    ) -> bool:
+        """Revoke a binding with audit evidence in the caller's transaction."""
+        statement = select(ExternalIdentityBindingModel).where(
+            ExternalIdentityBindingModel.workspace_id == workspace_id,
+            ExternalIdentityBindingModel.issuer == issuer,
+            ExternalIdentityBindingModel.subject == subject,
+            ExternalIdentityBindingModel.active.is_(True),
+        ).with_for_update()
+        result = await self._session.execute(statement)
+        model = result.scalar_one_or_none()
+        if model is None:
+            return False
+        old_state = {"workspace_id": workspace_id, "issuer": issuer,
+                     "subject": subject, "user_id": model.user_id,
+                     "active": True}
+        model.active = False
+        model.revoked_by_user_id = actor_user_id
+        model.revoked_at = occurred_at
+        self._session.add(ExternalIdentityBindingAuditModel(
+            audit_id=f"binding:{uuid4().hex}",
+            workspace_id=workspace_id, issuer=issuer, subject=subject,
+            action="REVOKE", actor_user_id=actor_user_id,
+            occurred_at=occurred_at,
+            old_state_json=json.dumps(old_state, sort_keys=True,
+                                      separators=(",", ":")),
+            new_state_json=json.dumps(
+                {**old_state, "active": False}, sort_keys=True,
+                separators=(",", ":"),
+            ),
+        ))
+        return True
 
     async def add_workspace(self, value: Workspace) -> None:
         self._session.add(WorkspaceModel(

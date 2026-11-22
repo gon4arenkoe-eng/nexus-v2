@@ -11,6 +11,7 @@ on:
     branches:
       - "phase14/leverage-ci-20261122"
       - "phase11/ui-safety-ci-20261122"
+      - "phase11/auth-session-ci-20261122"
     tags:
       - "v*"
 
@@ -68,28 +69,19 @@ jobs:
       - name: Static checks
         run: |
           python -m mypy apps packages infra adapters workers --explicit-package-bases
-          python -m mypy scripts/phase14_fvg_replay.py scripts/phase14_fvg_runtime.py scripts/phase14_replay_transport.py --explicit-package-bases
+          python -m mypy scripts/phase14_fvg_replay.py scripts/phase14_fvg_runtime.py scripts/phase14_replay_transport.py scripts/control_plane_readonly_runtime.py scripts/check_control_plane_javascript.py scripts/phase11_auth_migration_replay.py --explicit-package-bases
 
       - name: Check panel JavaScript syntax
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          import re
-          import subprocess
-          source = Path("apps/web/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", source, re.S)
-          if not scripts:
-              raise RuntimeError("panel inline scripts are missing")
-          for script in scripts:
-              subprocess.run(
-                  ["node", "--input-type=module", "--check"],
-                  input=script, text=True, check=True,
-              )
-          print("PANEL_JAVASCRIPT=PASS")
-          PY
+        run: python -m scripts.check_control_plane_javascript
 
       - name: Full regression
         run: python -m pytest -q --tb=short
+
+      - name: Verify auth schema migration and persistence
+        env:
+          NEXUS_PHASE14_FVG_DATABASE_URL: postgresql+asyncpg://nexus_fvg@127.0.0.1:15432/nexus_fvg_control
+          NEXUS_PHASE14_FVG_DB_PASSWORD: ci-fvg-replay
+        run: python -m scripts.phase11_auth_migration_replay
 
       - name: Verify two complete FVG execution replays
         env:

@@ -36809,3 +36809,152 @@ unchanged, so a branch push verifies the candidate without publishing.
 
 Next: push this exact candidate through the operator's authenticated
 GitHub session and collect the hosted verification result.
+
+## NEXUS_V2_PHASE11_UI_SAFETY_HOSTED_CI_VERIFIED_20261122
+
+DONE / TEST VERIFIED for hosted verification of the restored UI safety
+candidate. This completes the pending CI work in
+NEXUS_V2_PHASE11_UI_SAFETY_RELEASE_SOURCE_RESTORED_20261122.
+NEXUS_V2_CONTROL_PLANE_OK and NEXUS_V2_SHADOW_PARITY_OK remain OPEN.
+
+### Verified hosted evidence
+
+Commit 131c5b44931b6d2cd8aabfe5a9b12cd288a02e3b.
+Branch phase11/ui-safety-ci-20261122.
+GitHub Actions run 45051086824, attempt 1, event push, conclusion success.
+Run URL https://github.com/gon4arenkoe-eng/nexus-v2/actions/runs/45051086824.
+
+The public GitHub API independently confirms the exact commit/branch
+and successful verification job 137296130703. Successful steps include
+Python setup, Node setup, compilation, static checks, panel JavaScript
+syntax, full regression, two complete PostgreSQL-backed FVG execution
+replays, release policy and container cleanup.
+The checked workflow selects Python 3.13, Node 24 and the digest-pinned
+PostgreSQL service. Publication job 137296417689 was skipped as intended.
+The operator separately reported PYTHON_313_POSTGRES_CI=PASS and
+IMAGE_PUBLICATION=SKIPPED.
+
+The local 1228-test count remains local evidence from the preceding
+entry. This entry verifies hosted step conclusions without inventing
+a hosted test count or claiming access to raw hosted job logs.
+API receipts are retained under phase11-package/hosted-verification/.
+
+### Gate impact and next primary step
+
+The restored exchange-preview/reconciliation safety source is verified
+both locally and in hosted CI. No new image or deployment is implied.
+The full Control Plane gate is still open: the published composition
+root currently uses server-configured user/workspace identity and lacks
+the archived authenticated browser-session integration.
+
+Retained NEXUS_V2.zip contains the previously implemented BFF/OIDC,
+identity-binding migration, browser auth asset and their regressions.
+Its private Audit records the corresponding local readiness and dual-user
+HTTP isolation work. These are recovery sources, not proof that the
+current published release already contains them.
+
+Next: restore the existing authenticated browser-session / Control Plane
+API integration and its required identity/schema dependencies into the
+shared source, preserving current UI fixes and FVG corrections.
+Production authority and live trading remain disabled.
+
+## NEXUS_V2_PHASE11_AUTH_SESSION_SOURCE_RESTORED_20261122
+
+DONE / TEST VERIFIED for the locally restored authenticated Control
+Plane composition, browser-session bridge and identity-schema replay.
+Hosted CI and current provider/server E2E are pending. The complete
+NEXUS_V2_CONTROL_PLANE_OK and NEXUS_V2_SHADOW_PARITY_OK gates stay OPEN.
+
+### Approved scope and authentic recovery sources
+
+Base commit 131c5b44931b6d2cd8aabfe5a9b12cd288a02e3b, whose hosted UI
+safety verification is recorded separately. Recovery branch:
+phase11/auth-session-ci-20261122. The user authorized this next step.
+
+Restored the existing HTTP identity contracts, JWT/JWKS verification,
+OIDC Authorization Code + PKCE BFF, administrator-managed identity
+bindings, persistence models/repository, f5a7c9e1b304 migration and browser
+auth asset from the retained NEXUS_V2.zip source snapshot.
+Snapshot SHA-256:
+a898c9836d6c03a0cd1c3fa4a509d125370ecde3975eaa159c991df3c8cd072f.
+
+The retained Windows r6 payload supplied the authenticated HTTP runtime,
+session-scoped presentation runtime and its corresponding HTML. Existing
+exchange/reconciliation safety fixes are retained, including the widget's
+last-sync row. The Master Plan and Functional Inventory were not changed.
+
+### Resulting behavior and integration fixes
+
+- Browser sessions use opaque HttpOnly cookies; access/refresh tokens
+  remain server-side. Authentication verifies issuer/audience/signature,
+  expiry and nonce, with server-side PKCE/state transactions.
+- Selected workspaces resolve through verified issuer/subject bindings
+  and active membership. Role checks remain on the existing APIs.
+- Presentation writes require the appropriate permission and cookie
+  CSRF token. Cookie-owned identity overrides untrusted request headers.
+- Browser cache/preferences are scoped by authenticated subject/workspace.
+  Session polling and auth controls share the exported session reader;
+  the missing nexusSessionReady/nexusLoadSession bridge is now explicit.
+- The active script checker validates the two external assets as well
+  as the inline page script, rejecting missing or non-local assets.
+- POSIX SQLite session files are created/restricted to mode 0600.
+- Provider logout URLs no longer include the identity JWT. Client
+  identification and the configured post-logout redirect are retained.
+  This follows the client_id-without-id_token_hint option in the official
+  RP-Initiated Logout specification:
+  https://openid.net/specs/openid-connect-rpinitiated-1_0.html.
+
+The approved archived runtime dependency PyJWT[crypto]>=2.15,<3.0 is
+restored. Local verification used PyJWT 2.15.1 and cryptography 50.0.2.
+No exchange credentials, trading permission or venue execution path is
+added by this composition.
+
+### Schema and preserved execution behavior
+
+The identity migration extends f2c4e6a8b013 to f5a7c9e1b304 with the
+binding and binding-audit tables. Exact model-registration expectations
+now include those tables. Existing workspace HTTP/DB regressions use
+the authenticated server fixture from the archived source.
+
+The FVG replay's exact schema expectation is advanced to f5a7c9e1b304;
+the equality guard remains active. This is the only change to its replay
+source. Its transport, applied-leverage implementation, runtime loop,
+fixtures and deployment manifest otherwise match the verified base.
+
+### Verification and limits
+
+- Complete regression: 1314 passed in 32.12s on Python 3.13.5.
+- Focused integration/adjacent verification: 50 passed; the presentation
+  tests passed again after removing an unused recovered import.
+- New browser-bridge and real-loopback HTTP checks cover two concurrent
+  cookie sessions, forged header isolation, independent logout, wrong
+  CSRF rejection, session refresh and no outbound bearer-token exposure.
+  Their identity provider/selected services are controlled test doubles.
+- Existing JWT/JWKS, role/membership, identity-persistence and CSRF
+  regressions are restored and included in the complete regression.
+- Mypy passed 190 application/adapter/infrastructure files and six
+  composition/replay/check scripts. Compile and E9/F lint checks passed.
+- Active JavaScript: two external assets plus one inline script passed.
+- Workflow structure, release policy, readback and diff checks passed.
+- A dedicated local PostgreSQL 16.2 replay verified upgrade from f2 to
+  f5, active-binding uniqueness, tenant membership foreign keys,
+  persisted readback, downgrade, re-upgrade and idempotent upgrade.
+  The existing workspace/membership sentinel was preserved.
+- Two full FVG cycles on f5 passed with approved/applied leverage 5,
+  matched reconciliation, nine Ledger events and net PnL -22.0095 USDT.
+  Disposable databases were removed and the local PostgreSQL stopped.
+
+Local full-test log SHA-256:
+3cca13cb06cfff550fa7e3f3982459d153036b0ce62243d6405c8260d9b7648d.
+PostgreSQL verification JSON SHA-256:
+406df84ca39a80e6f09818d897f3611fa831a5ed1a5a2dd143add8e26e56f99d.
+These are local evidence, not new target-server/provider acceptance.
+The historical Keycloak E2E is not presented as a fresh run here.
+
+### Next primary step
+
+Push this exact recovery candidate through the authenticated GitHub
+session. The existing workflow will repeat the full regression, active
+JavaScript checks, auth-schema replay and two PostgreSQL-backed FVG
+cycles. Branch pushes continue to skip image publication.
+No production deployment or live-authority change occurred.

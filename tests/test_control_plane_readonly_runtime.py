@@ -5,9 +5,23 @@ import json
 import threading
 from types import SimpleNamespace
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 
 import scripts.control_plane_readonly_runtime as runtime
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def authenticated_regression_requests(monkeypatch):
+    class Verifier:
+        def verify_authorization_header(self, authorization):
+            from packages.contracts.http_identity import AuthenticatedPrincipal
+            return AuthenticatedPrincipal("ws-a", 7)
+
+    async def allowed(principal, permission):
+        return True
+
+    monkeypatch.setattr(runtime, "_request_identity_verifier", Verifier)
+    monkeypatch.setattr(runtime, "_authorize_request", allowed)
 
 
 def test_control_plane_runtime_is_loopback_without_trading_authority() -> None:
@@ -24,7 +38,7 @@ def test_control_plane_runtime_is_loopback_without_trading_authority() -> None:
         assert forbidden not in source
 
 
-def test_control_plane_runtime_exposes_presentation_write_only_boundary() -> None:
+def test_control_plane_runtime_exposes_presentation_write_only_boundary():
     source = inspect.getsource(
         runtime.ControlPlaneHandler
     )
@@ -120,7 +134,7 @@ def test_workspace_loader_keeps_server_identity_scoped() -> None:
 def test_control_plane_runtime_serves_workspace_projection(
     monkeypatch,
 ) -> None:
-    async def fake_workspaces():
+    async def fake_workspaces(principal):
         return [
             {
                 "id": "desk",
@@ -150,7 +164,7 @@ def test_control_plane_runtime_serves_workspace_projection(
         fake_workspaces,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -196,8 +210,10 @@ def test_control_plane_runtime_serves_workspace_projection(
         thread.join(timeout=2)
 
 
-def test_control_plane_runtime_serves_overview_and_v83_site(monkeypatch) -> None:
-    async def fake_overview():
+def test_control_plane_runtime_serves_overview_and_v83_site(
+    monkeypatch,
+):
+    async def fake_overview(principal):
         return {
             "workspace_id": "ws-a",
             "user_id": 7,
@@ -218,7 +234,9 @@ def test_control_plane_runtime_serves_overview_and_v83_site(monkeypatch) -> None
         }
 
     monkeypatch.setattr(runtime, "_load_overview", fake_overview)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), runtime.ControlPlaneHandler)
+    server = runtime.ControlPlaneHTTPServer(
+        ("127.0.0.1", 0), runtime.ControlPlaneHandler
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -246,8 +264,50 @@ def test_control_plane_runtime_serves_overview_and_v83_site(monkeypatch) -> None
         thread.join(timeout=2)
 
 
-def test_control_plane_runtime_serializes_portfolio_and_risk_projection(monkeypatch) -> None:
-    async def fake_overview():
+def test_control_plane_static_allowlist_serves_assets_and_hides_private_files(
+):
+    server = runtime.ControlPlaneHTTPServer(
+        ("127.0.0.1", 0), runtime.ControlPlaneHandler
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address
+        for path in (
+            "/compiled/app.js",
+            "/compiled/api.js",
+            "/compiled/auth.js",
+        ):
+            connection = HTTPConnection(host, port, timeout=2)
+            connection.request("GET", path)
+            response = connection.getresponse()
+            assert response.status == 200
+            assert response.read()
+            connection.close()
+
+        for path in (
+            "/src/api.ts",
+            "/package.json",
+            "/README.md",
+            "/.env",
+            "/compiled/../src/api.ts",
+            "/%2e%2e/.env",
+        ):
+            connection = HTTPConnection(host, port, timeout=2)
+            connection.request("GET", path)
+            response = connection.getresponse()
+            assert response.status == 404, path
+            connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_control_plane_runtime_serializes_portfolio_and_risk_projection(
+    monkeypatch,
+):
+    async def fake_overview(principal):
         return {
             "workspace_id": "ws-a",
             "user_id": 7,
@@ -294,7 +354,9 @@ def test_control_plane_runtime_serializes_portfolio_and_risk_projection(monkeypa
         }
 
     monkeypatch.setattr(runtime, "_load_overview", fake_overview)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), runtime.ControlPlaneHandler)
+    server = runtime.ControlPlaneHTTPServer(
+        ("127.0.0.1", 0), runtime.ControlPlaneHandler
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -306,17 +368,20 @@ def test_control_plane_runtime_serializes_portfolio_and_risk_projection(monkeypa
         assert response.status == 200
         assert payload["portfolio"]["equity"] == "9500"
         assert payload["risk"]["trading_state"] == "ACTIVE"
-        assert [item["equity"] for item in payload["portfolio_history"]] == ["9000", "9500"]
+        assert [
+            item["equity"] for item in payload["portfolio_history"]
+        ] == ["9000", "9500"]
         connection.close()
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
 
+
 def test_control_plane_runtime_serves_workspace_save(
     monkeypatch,
 ) -> None:
-    async def fake_save(payload):
+    async def fake_save(payload, principal):
         assert payload["workspaceId"] == "desk"
         assert payload["baseVersion"] == 1
 
@@ -335,7 +400,7 @@ def test_control_plane_runtime_serves_workspace_save(
         fake_save,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -395,7 +460,7 @@ def test_control_plane_runtime_serves_workspace_save(
 def test_control_plane_runtime_maps_stale_workspace_save_to_409(
     monkeypatch,
 ) -> None:
-    async def fake_save(payload):
+    async def fake_save(payload, principal):
         raise runtime.WorkspaceSaveConflict(
             "stale"
         )
@@ -406,7 +471,7 @@ def test_control_plane_runtime_maps_stale_workspace_save_to_409(
         fake_save,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -458,10 +523,12 @@ def test_control_plane_runtime_maps_stale_workspace_save_to_409(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
 def test_control_plane_runtime_serves_blank_workspace_create(
     monkeypatch,
 ) -> None:
-    async def fake_create(payload):
+    async def fake_create(payload, principal):
         assert payload == {
             "name": "Research",
             "locale": "ru",
@@ -483,7 +550,7 @@ def test_control_plane_runtime_serves_blank_workspace_create(
         fake_create,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -542,10 +609,12 @@ def test_control_plane_runtime_serves_blank_workspace_create(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
 def test_control_plane_runtime_serves_workspace_restore(
     monkeypatch,
 ) -> None:
-    async def fake_restore(payload):
+    async def fake_restore(payload, principal):
         assert payload == {
             "workspaceId": "desk",
             "baseVersion": 2,
@@ -567,7 +636,7 @@ def test_control_plane_runtime_serves_workspace_restore(
         fake_restore,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -627,7 +696,7 @@ def test_control_plane_runtime_serves_workspace_restore(
 def test_control_plane_runtime_maps_stale_workspace_restore_to_409(
     monkeypatch,
 ) -> None:
-    async def fake_restore(payload):
+    async def fake_restore(payload, principal):
         raise runtime.WorkspaceRestoreConflict(
             "stale"
         )
@@ -638,7 +707,7 @@ def test_control_plane_runtime_maps_stale_workspace_restore_to_409(
         fake_restore,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -693,10 +762,12 @@ def test_control_plane_runtime_maps_stale_workspace_restore_to_409(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
 def test_control_plane_runtime_serves_curated_workspace_templates(
     monkeypatch,
 ) -> None:
-    async def fake_templates():
+    async def fake_templates(principal):
         return [
             {
                 "key": "command-center",
@@ -714,7 +785,7 @@ def test_control_plane_runtime_serves_curated_workspace_templates(
         fake_templates,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -768,7 +839,7 @@ def test_control_plane_runtime_serves_curated_workspace_templates(
 def test_control_plane_runtime_creates_workspace_from_curated_template(
     monkeypatch,
 ) -> None:
-    async def fake_create(payload):
+    async def fake_create(payload, principal):
         assert payload == {
             "name": "Command Desk",
             "locale": "ru",
@@ -799,7 +870,7 @@ def test_control_plane_runtime_creates_workspace_from_curated_template(
         fake_create,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -860,6 +931,8 @@ def test_control_plane_runtime_creates_workspace_from_curated_template(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
 def test_control_plane_runtime_serves_widget_availability(
     monkeypatch,
 ) -> None:
@@ -868,7 +941,7 @@ def test_control_plane_runtime_serves_widget_availability(
         HTTPConnection as _HTTPConnection,
     )
 
-    async def fake_loader():
+    async def fake_loader(principal):
         return {
             "role": "VIEWER",
             "widgets": [
@@ -895,7 +968,7 @@ def test_control_plane_runtime_serves_widget_availability(
         fake_loader,
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )

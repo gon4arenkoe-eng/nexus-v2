@@ -54,6 +54,8 @@ def test_order_fill_tables_registered() -> None:
         "product_plan_versions",
         "quota_usage",
         "workspace_memberships",
+        "external_identity_bindings",
+        "external_identity_binding_audit",
         "resource_ownership",
         "setting_versions",
         "audit_events",

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import threading
@@ -31,6 +30,23 @@ from packages.contracts.workspace import (
     WidgetSize,
 )
 import scripts.control_plane_readonly_runtime as runtime
+
+
+@pytest.fixture(autouse=True)
+def authenticated_e2e_requests(monkeypatch):
+    from packages.contracts.http_identity import AuthenticatedPrincipal
+
+    class Verifier:
+        def verify_authorization_header(self, authorization):
+            return AuthenticatedPrincipal("tenant-a", 7)
+
+    async def allow_existing_test_membership(principal, permission):
+        return principal == AuthenticatedPrincipal("tenant-a", 7)
+
+    monkeypatch.setattr(runtime, "_request_identity_verifier", Verifier)
+    monkeypatch.setattr(
+        runtime, "_authorize_request", allow_existing_test_membership
+    )
 
 
 pytest.importorskip("aiosqlite")
@@ -274,7 +290,7 @@ def test_workspace_save_roundtrip_through_real_http_runtime_and_database(
     assert "method:'POST'" in web_source
     assert "canonicalWorkspaceSavePayload()" in web_source
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -476,7 +492,9 @@ def test_workspace_save_roundtrip_through_real_http_runtime_and_database(
     )
 
     assert version_three is None
-def test_blank_workspace_create_roundtrip_through_real_http_runtime_and_database(
+
+
+def test_blank_workspace_create_http_database_roundtrip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -511,7 +529,7 @@ def test_blank_workspace_create_roundtrip_through_real_http_runtime_and_database
         "7",
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -694,6 +712,8 @@ def test_blank_workspace_create_roundtrip_through_real_http_runtime_and_database
     assert layout.widgets == ()
 
     assert wrong_user is None
+
+
 def test_workspace_restore_roundtrip_through_real_http_runtime_and_database(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -729,7 +749,7 @@ def test_workspace_restore_roundtrip_through_real_http_runtime_and_database(
         "7",
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -967,7 +987,9 @@ def test_workspace_restore_roundtrip_through_real_http_runtime_and_database(
     )
 
     assert v3.source_version == 1
-def test_curated_template_workspace_create_roundtrip_through_real_http_runtime_and_database(
+
+
+def test_template_workspace_create_http_database_roundtrip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1002,7 +1024,7 @@ def test_curated_template_workspace_create_roundtrip_through_real_http_runtime_a
         "7",
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -1212,6 +1234,8 @@ def test_curated_template_workspace_create_roundtrip_through_real_http_runtime_a
     assert len(layout.widgets) > 0
 
     assert wrong_user is None
+
+
 def test_per_widget_settings_save_reload_and_restore_roundtrip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1269,7 +1293,7 @@ def test_per_widget_settings_save_reload_and_restore_roundtrip(
         '"compact":false}'
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )
@@ -1475,6 +1499,8 @@ def test_per_widget_settings_save_reload_and_restore_roundtrip(
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
 def test_typed_context_bus_http_browser_bridge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1508,7 +1534,7 @@ def test_typed_context_bus_http_browser_bridge(
         "7",
     )
 
-    server = ThreadingHTTPServer(
+    server = runtime.ControlPlaneHTTPServer(
         ("127.0.0.1", 0),
         runtime.ControlPlaneHandler,
     )

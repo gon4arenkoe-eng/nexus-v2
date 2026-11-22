@@ -35,6 +35,8 @@ def test_position_tables_registered_with_existing_execution_tables() -> None:
         "product_plan_versions",
         "quota_usage",
         "workspace_memberships",
+        "external_identity_bindings",
+        "external_identity_binding_audit",
         "resource_ownership",
         "setting_versions",
         "audit_events",

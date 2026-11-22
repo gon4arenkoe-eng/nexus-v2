@@ -1,6 +1,8 @@
 """NEXUS V2 persistence model registry."""
 
-from infra.persistence.models.decision_intelligence import DecisionIntelligenceRecordModel
+from infra.persistence.models.decision_intelligence import (
+    DecisionIntelligenceRecordModel,
+)
 from infra.persistence.models.control_plane import (
     UserPresentationPreferenceModel,
     UserWorkspaceModel,
@@ -29,6 +31,8 @@ from infra.persistence.models.platform_security import (
     BillingEventModel,
     EncryptedSecretModel,
     EntitlementOverrideModel,
+    ExternalIdentityBindingAuditModel,
+    ExternalIdentityBindingModel,
     QuotaUsageModel,
     ProductPlanVersionModel,
     ProductPlanModel,
@@ -63,6 +67,8 @@ __all__ = (
     "PositionLegModel",
     "PortfolioRiskSnapshotModel",
     "AuditEventModel",
+    "ExternalIdentityBindingAuditModel",
+    "ExternalIdentityBindingModel",
     "BillingEventModel",
     "EncryptedSecretModel",
     "EntitlementOverrideModel",

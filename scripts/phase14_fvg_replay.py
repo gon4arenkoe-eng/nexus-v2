@@ -106,7 +106,7 @@ from scripts.phase14_replay_transport import BingXReplayTransport
 
 MARKET_SHA = "6a85fc3ef8389f59b64e9a09f21a7e515eaeff58adcacd3a197b55d8afb564ec"
 RISK_SHA = "d4ff24faa5b36d20b5ea91008237c663e7daf831e3531950b117c0dda1f3cb35"
-_SCHEMA = "f2c4e6a8b013"
+_SCHEMA = "f5a7c9e1b304"
 _FIXTURE_DIR = Path(__file__).with_name("phase14_fvg_fixture")
 _LEVERAGE = Decimal("5")
 
