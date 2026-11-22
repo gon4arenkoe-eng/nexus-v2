@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - "phase14/leverage-ci-20261122"
+      - "phase11/ui-safety-ci-20261122"
     tags:
       - "v*"
 
@@ -53,6 +54,11 @@ jobs:
           python-version: "3.13"
           cache: pip
 
+      - name: Set up Node for panel regression checks
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "24"
+
       - name: Install project test dependencies
         run: python -m pip install --disable-pip-version-check ".[test]" pytest flake8 mypy
 
@@ -63,6 +69,24 @@ jobs:
         run: |
           python -m mypy apps packages infra adapters workers --explicit-package-bases
           python -m mypy scripts/phase14_fvg_replay.py scripts/phase14_fvg_runtime.py scripts/phase14_replay_transport.py --explicit-package-bases
+
+      - name: Check panel JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+          source = Path("apps/web/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", source, re.S)
+          if not scripts:
+              raise RuntimeError("panel inline scripts are missing")
+          for script in scripts:
+              subprocess.run(
+                  ["node", "--input-type=module", "--check"],
+                  input=script, text=True, check=True,
+              )
+          print("PANEL_JAVASCRIPT=PASS")
+          PY
 
       - name: Full regression
         run: python -m pytest -q --tb=short

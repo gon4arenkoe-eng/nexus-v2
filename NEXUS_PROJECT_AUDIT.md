@@ -36500,3 +36500,312 @@ zero real exchange writes.
 
 Push the reviewed CI branch through an authenticated GitHub session
 and collect the hosted verification result.
+
+## NEXUS_V2_PHASE14_FVG_LEVERAGE_CI_VERIFIED_20261122
+
+DONE / TEST VERIFIED for hosted CI of the corrected FVG replay.
+Phase 14 gate NEXUS_V2_SHADOW_PARITY_OK remains OPEN.
+This entry completes NEXUS_V2_PHASE14_FVG_LEVERAGE_CI_PREPARED_20261122.
+
+### Evidence
+
+The remote branch phase14/leverage-ci-20261122 resolves to
+fb6a3a81e4cf60b35bc81460abb3e4df9ea7aab5. GitHub Actions run 45042615099, attempt 1,
+completed with conclusion success. The source workflow selects
+Python 3.13 and the separate digest-pinned PostgreSQL service.
+
+Verification job 137270188286 passed container initialization,
+Python setup, compilation, type checks, full regression, two complete
+FVG runtime cycles, release policy checks and container cleanup.
+Image publication job 137270473445 was skipped as intended for
+this verification branch.
+
+The GitHub API independently confirms the commit, branch and individual
+step conclusions. Raw job-log access returned HTTP 403 in this session.
+The local 1217-test count and per-cycle JSON remain separately recorded
+local evidence. The hosted full-regression and two-cycle steps have
+successful conclusions.
+
+Run URL https://github.com/gon4arenkoe-eng/nexus-v2/actions/runs/45042615099.
+
+### Next
+
+Publish a shadow test image for the CI-verified commit through the
+existing release workflow and verify its resulting GHCR digest.
+The runtime remains RESEARCH_ONLY with production authority disabled.
+
+## NEXUS_V2_PHASE14_FVG_LEVERAGE_IMAGE_VERIFIED_20261122
+
+DONE / TEST VERIFIED for publication and identity of the corrected
+FVG simulation image. This entry completes the image-publication step
+from NEXUS_V2_PHASE14_FVG_LEVERAGE_CI_VERIFIED_20261122.
+Phase 14 gate NEXUS_V2_SHADOW_PARITY_OK remains OPEN.
+
+### Release verification
+
+The remote tag v0.14.0-shadow.20261122.fb6a3a8 resolves to
+fb6a3a81e4cf60b35bc81460abb3e4df9ea7aab5.
+GitHub Actions release run 45043977087, attempt 1, completed successfully
+for this exact tag and commit. Verification job 137274385110 passed
+Python setup, compilation, static checks, full regression, two complete
+FVG execution replays and the release policy check. The checked workflow
+selects Python 3.13 and its digest-pinned PostgreSQL service.
+
+Publication job 137274692038 passed the image build/push, digest-existence
+check and release-evidence summary. Individual conclusions were read
+from the public GitHub Actions API. This entry does not infer a hosted
+test count or per-cycle JSON fields from the step conclusions.
+
+Run URL https://github.com/gon4arenkoe-eng/nexus-v2/actions/runs/45043977087.
+
+### Registry and copied-source verification
+
+Verified immutable image reference:
+ghcr.io/gon4arenkoe-eng/nexus-v2@sha256:bd15c000de5f50a7378cbb4531aab835320ac6197d8d48d5eb18ee4ed940a6a0
+
+The release tag, sha-fb6a3a81e4cf60b35bc81460abb3e4df9ea7aab5 tag
+and direct digest endpoint returned the same index digest. SHA-256
+of the returned index bytes matched Docker-Content-Digest.
+The unique linux/amd64 manifest and its config bytes were also checked
+against their declared SHA-256 digests and sizes.
+
+Image labels identify the exact commit, release tag and source repository.
+The config declares nexus:nexus, /opt/nexus and the release probe entrypoint.
+Three copied-source layers were downloaded and checked by digest/size.
+Seven files in those layers matched git show at the released commit:
+legacy_reference_replay.py; phase14_fvg_replay.py;
+phase14_replay_transport.py; phase14_fvg_runtime.py;
+the FVG market and risk fixtures; compose.phase14-fvg-replay.yml.
+
+Local evidence is retained under release-verification/ as run.json,
+jobs.json, registry.json, image-index.json, platform-manifest.json
+and image-config.json. No registry token was printed or saved.
+
+### Scope and next step
+
+No server deployment of this new digest has been observed yet.
+The next primary step is to update the isolated server FVG replay
+to this verified image and collect its new cycle evidence, including
+the approved and actually simulated leverage.
+The strategy remains RESEARCH_ONLY. Production authority and live
+trading remain disabled. The wider Phase 14 parity gate stays open.
+
+## NEXUS_V2_PHASE14_FVG_SERVER_UPDATE_PREPARED_20261122
+
+PARTIALLY VERIFIED for the isolated server update. Execution of the
+update on nexus-bot and its two fresh cycles are pending.
+Phase 14 gate NEXUS_V2_SHADOW_PARITY_OK remains OPEN.
+
+### Observed server state
+
+The operator reported a successful pull of the verified bd15c000 image
+digest on nexus-bot, with SSH_EXIT=0. The existing replay container
+c93ec9d9ec52 was still running the prior 1c5375e188c1 image after six days.
+Database container 766be7051f8a was still running and healthy.
+Downloading the new image did not replace the existing container.
+
+### Update preparation
+
+The original Start-Replay.sh was recovered from the retained
+NEXUS-V2-Phase14-FVG-Server-Release-20261111.zip. It checks the exact
+414ce33 commit, so it would reject fb6a3a8 without an explicit update.
+The new updater verifies the original or already updated launcher,
+the digest-pinned image revision, the unchanged Compose manifest,
+the project/service labels, database health and credentials, and the
+internal replay network before changing files.
+
+It backs up the launcher and environment file, changes the launcher
+revision to the verified commit, and atomically replaces only the image
+reference in the environment file. It invokes Compose with the explicit
+project and manifest, --no-deps, --no-build, --pull never and the single
+nexus-fvg-replay service. Docker targets the local Unix socket.
+The database container identity must remain unchanged.
+
+Acceptance requires two fresh SIMULATED / RESEARCH_ONLY cycles with
+approved_leverage=5, simulated_leverage=5, matched opening and closing
+reconciliation, idempotent recovery, nine Ledger events, the pinned
+fixtures, expected PnL, disposable database removal, zero real exchange
+writes and production_authority=false. On a failure it attempts to
+restore the previous files and replay image, with an explicit rollback
+result. This recovery branch is locally tested, not yet server-proven.
+
+### Local verification and limitations
+
+Thirteen updater tests passed on Python 3.13, covering guarded scope,
+credential/network/revision failures, successful update, startup failure,
+wrong leverage, authority/write violations, cleanup failure and failed
+rollback reporting. The tests use simulated Docker responses.
+Compilation and mypy passed for the updater. Flake8 passed with the
+line-length rule E501 excluded for these standalone utility scripts.
+Archive readback, transport Base64 roundtrip and payload length passed.
+PowerShell execution was not verified in this Linux environment.
+The trading source and released image were not rebuilt or changed.
+
+Prepared deliverable NEXUS-FVG-Server-Update-20261122.zip, 6913 bytes.
+SHA-256 1cf5ef279e9ad17e56a38a49bc84c5b075c27b53b62f9de06f9b421f820e37e5.
+
+### Next
+
+Run NEXUS-FVG-Server-Update-20261122.zip on the operator's Windows computer
+and collect the server update result and its two fresh FVG cycles.
+The full shadow parity gate and live trading remain unapproved.
+
+## NEXUS_V2_PHASE14_FVG_LEVERAGE_SERVER_VERIFIED_20261122
+
+DONE / TEST VERIFIED for the operator-reported isolated server update
+and its first two fresh FVG replay cycles. This completes the pending
+server execution in NEXUS_V2_PHASE14_FVG_SERVER_UPDATE_PREPARED_20261122.
+The complete NEXUS_V2_SHADOW_PARITY_OK gate remains OPEN.
+
+### Observed evidence
+
+The operator ran the retained updater on Windows against nexus-bot.
+Its output reported SERVER_PREFLIGHT=PASS and:
+
+- backup /home/nexus/nexus-phase14-fvg/.fvg-update-backup-20261122-ka8ozo33;
+- fresh FVG cycles 1 and 2: PASS;
+- approved_leverage=5 and simulated_leverage=5 in both cycles;
+- reconciliation=MATCHED in both cycles;
+- IMAGE_REVISION=fb6a3a81e4cf60b35bc81460abb3e4df9ea7aab5;
+- DATABASE_CONTAINER_UNCHANGED=PASS;
+- REAL_EXCHANGE_WRITES=0;
+- PRODUCTION_AUTHORITY=FALSE;
+- FVG_SERVER_UPDATE=PASS;
+- SSH_EXIT=0.
+
+The updater is bound to the previously verified immutable image
+ghcr.io/gon4arenkoe-eng/nexus-v2@sha256:bd15c000de5f50a7378cbb4531aab835320ac6197d8d48d5eb18ee4ed940a6a0.
+Its source, package identity and local guard-test evidence are recorded
+in the preparation entry. Its final PASS is conditional on two fresh
+simulation cycles and their scoped acceptance checks.
+
+This entry uses the operator's console output. The server's saved
+verification.json has not been independently downloaded or hashed here.
+No real-money trading or broader market/strategy validation is inferred.
+
+### Gate and next dependency
+
+The applied-leverage server gap for this frozen FVG scenario is closed.
+Historical AI-dependent risk remains NOT_COMPARABLE. The full Phase 14
+reference comparison is still open. Existing BingX certification remains
+DONE under its recorded evidence and is not reopened by this update.
+
+The last explicit NEXUS_V2_CONTROL_PLANE_OK status is also OPEN.
+The released source retains preview exchange-connection simulation,
+whereas previously installed Windows fixes were tracked separately.
+The next primary step is to reconcile those already verified Control
+Plane fixes with the published source before implementing further UI
+recovery work. The Master Plan and live-authority boundaries are unchanged.
+
+## NEXUS_V2_PHASE11_RELEASE_SOURCE_CONSISTENCY_CHECK_20261122
+
+AUDIT VERIFIED for the source comparison, not for Control Plane closure.
+NEXUS_V2_CONTROL_PLANE_OK remains OPEN. Phase 14 shadow parity also
+remains OPEN; the successful server FVG case is separately recorded above.
+
+### Source evidence
+
+Recovered the operator-installed NEXUS-V2-Windows-20261109-r6.zip.
+Archive SHA-256:
+b07a5fcb86ccdce53a1fbfab221a19be419a76825c6dcbb914657dc86afaf776.
+
+Its payload apps/web/index.html has SHA-256:
+298091256f38b1837174fb2d19397384e420bb2694294a3ac2a883e12cac39dd.
+This matches the operator's previously reported post-fix HTML hash.
+The published fb6a3a8 source HTML instead has SHA-256:
+dc3e46444051aaaaad9c042c72512dd1ff42290627c7b7d2966d092984e915b7.
+
+The released source still contains the preview testExchange function
+that assigns connected status after a timer. The r6 source contains
+the prior fail-closed exchange preview and reconciliation presentation
+fixes, with their dated regression tests. Those three regression files
+and compiled/presentation_runtime.js are absent from the release source.
+The additional r6 HTML also depends on auth/session assets and includes
+other UI changes; copying the entire HTML without its dependencies is
+not an approved repair.
+
+The release candidate Audit already records that local UI and identity
+changes were excluded from the narrow Phase 14 replay port. This is
+therefore a product-source integration gap, not evidence that the
+operator's installed Windows fixes disappeared or that server replay
+uses the preview UI. Recovered old replay source must not overwrite
+the newer applied-leverage correction in fb6a3a8.
+
+### Result and next primary step
+
+The already completed UI work has an authentic retained source.
+No new implementation or gate closure is claimed by this comparison.
+No Master Plan change is made. No new runtime tests were needed for
+this read-only source comparison; git diff validation passed.
+
+Next: port the already verified exchange-preview and reconciliation
+presentation safety fixes into the published source with their original
+regressions and required dependencies, preserving the newer FVG code.
+The wider Control Plane integration and acceptance remain separate work.
+
+## NEXUS_V2_PHASE11_UI_SAFETY_RELEASE_SOURCE_RESTORED_20261122
+
+DONE / TEST VERIFIED for local restoration of the previously verified
+exchange-preview and reconciliation presentation safety fixes into the
+published source line. Hosted verification of this candidate is pending.
+NEXUS_V2_CONTROL_PLANE_OK and NEXUS_V2_SHADOW_PARITY_OK remain OPEN.
+
+### Source and scope
+
+Base commit fb6a3a81e4cf60b35bc81460abb3e4df9ea7aab5.
+Candidate branch phase11/ui-safety-ci-20261122.
+The retained Windows r6 source and its three dated regressions are the
+implementation reference recorded in the preceding consistency check.
+The Master Plan, inventory requirements and live-authority boundaries
+are unchanged.
+
+The preview ignores cached connection, latency, credential and last-test
+claims. Its test buttons report unavailable instead of manufacturing a
+successful connection. The existing preview notice uses the recovered
+wording for all seven locales. Stored account data is not rewritten.
+
+Reconciliation presentation requires MATCHED, a valid last-sync time,
+an explicit empty discrepancy list and zero count before displaying
+the confirmed-empty result. Unknown, stale, degraded and contradictory
+evidence remains visible. The existing widget's last-sync row is retained.
+The read repository no longer promotes a terminal match from one scope
+to a global match while another unresolved or unscoped finding remains.
+This repository file exactly matches the previously verified r6 payload.
+
+Only these safety-related HTML sections and the repository guard were
+ported. The original three regressions were retained byte-for-byte.
+No new presentation-runtime/auth assets or their unrelated changes were
+introduced. Existing layout/composer and authenticated ownership code
+remain the base release implementation.
+
+Restored HTML SHA-256:
+5102397b9d9a6b1e6e380d35e4c0e42c14f9e4cc9a083f8c0949d26fc3b59254.
+
+### Verification
+
+- Focused frontend/read-model and adjacent tests: 38 passed.
+- Complete local regression on Python 3.13.5: 1228 passed in 18.32s.
+- Mypy: 183 application/adapter/infrastructure source files passed.
+- Python compile and changed-file lint passed; E501 is excluded for
+  the existing repository file and recovered legacy regression harnesses.
+- Node 24.22.3 checked the full inline panel JavaScript syntax.
+- The exact new workflow JavaScript syntax-check body passed locally.
+- Release foundation policy and git diff checks passed.
+- Seven verified FVG source/fixture/deploy files are byte-identical to
+  fb6a3a8, including the applied-leverage correction.
+
+No server update, new image publication, real exchange call or new
+trading permission occurred in this restoration step.
+
+### CI candidate and next primary step
+
+The existing release workflow now also verifies this recovery branch.
+Node 24 is selected using the official actions/setup-node v7.1.0 commit
+949feb2413d6458794dcd2491c4babbbce0c15c1, resolved and checked against
+the official action documentation. Panel JavaScript parsing is an
+explicit CI step. Python 3.13, full regressions, type checks and two
+PostgreSQL-backed FVG cycles remain required. The publish condition is
+unchanged, so a branch push verifies the candidate without publishing.
+
+Next: push this exact candidate through the operator's authenticated
+GitHub session and collect the hosted verification result.

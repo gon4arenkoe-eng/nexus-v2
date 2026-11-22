@@ -241,6 +241,14 @@ class ControlPlaneReadRepository:
             )
             reconciliation_last_sync = latest_terminal.occurred_at
 
+        # The newest terminal event covers one scope, while unresolved
+        # findings above cover the user. Do not promote that one match into
+        # a user-wide MATCHED status when the evidence contradicts it.
+        if reconciliation_state == "MATCHED" and (
+            active_discrepancy_events or has_unscoped_legacy_discrepancy
+        ):
+            reconciliation_state = "UNKNOWN"
+
         risk_records = await PortfolioRiskSnapshotRepository(
             self._session
         ).list_recent_for_user(user_id=user_id, limit=100)
