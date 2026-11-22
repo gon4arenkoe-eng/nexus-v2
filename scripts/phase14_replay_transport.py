@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
+from decimal import Decimal
 
 from apps.core.application.legacy_reference_replay import (
     ReplayBingXClient,
+    ReplaySafetyError,
     ReplayScenario,
 )
 
@@ -14,9 +16,41 @@ from apps.core.application.legacy_reference_replay import (
 class BingXReplayTransport:
     """Translate replay observations through the existing BingX adapter."""
 
-    def __init__(self, scenario: ReplayScenario) -> None:
+    def __init__(
+        self,
+        scenario: ReplayScenario,
+        *,
+        approved_opening_leverage: Decimal | None = None,
+    ) -> None:
+        if approved_opening_leverage is not None and (
+            not approved_opening_leverage.is_finite()
+            or approved_opening_leverage < 1
+            or approved_opening_leverage != approved_opening_leverage.to_integral_value()
+        ):
+            raise ValueError("approved replay leverage must be a positive integer")
         self.replay = ReplayBingXClient(scenario)
         self.client_order_ids: dict[str, str] = {}
+        self._approved_opening_leverage = (
+            int(approved_opening_leverage)
+            if approved_opening_leverage is not None
+            else None
+        )
+
+    def prepare_opening_leverage(self, symbol: str, position_side: str) -> None:
+        approved = self._approved_opening_leverage
+        if approved is None:
+            raise ReplaySafetyError("missing approved replay opening leverage")
+        self.replay.configure_position_leverage(symbol, position_side, approved)
+        self._confirmed_opening_leverage(symbol, position_side)
+
+    def _confirmed_opening_leverage(self, symbol: str, position_side: str) -> int:
+        observed = self.replay.configured_position_leverage(symbol, position_side)
+        if observed is None or observed != self._approved_opening_leverage:
+            raise ReplaySafetyError(
+                f"unconfirmed replay opening leverage for {symbol} {position_side}"
+                f" (approved {self._approved_opening_leverage}, observed {observed})"
+            )
+        return observed
 
     async def request(
         self,
@@ -46,12 +80,19 @@ class BingXReplayTransport:
                 )
                 order_id = str(protection[0]["result"]["data"]["orderId"])
             else:
+                leverage = None
+                if self._approved_opening_leverage is not None:
+                    leverage = self._confirmed_opening_leverage(
+                        params["symbol"], params["positionSide"]
+                    )
                 result = await self.replay.place_order(
                     symbol=params["symbol"],
                     side=params["side"],
                     size=float(params["quantity"]),
                     order_type=params["type"],
                     position_side=params["positionSide"],
+                    leverage=leverage if leverage is not None else 1,
+                    configure_leverage=leverage is None,
                 )
                 order_id = str(result["order_id"])
             self.client_order_ids[order_id] = params["clientOrderId"]
@@ -92,6 +133,7 @@ class BingXReplayTransport:
                     "positionSide": row["positionSide"],
                     "positionAmt": row["size"],
                     "entryPrice": row["entry_price"],
+                    "leverage": row.get("leverage"),
                 }
                 for row in await self.replay.get_positions()
             ]

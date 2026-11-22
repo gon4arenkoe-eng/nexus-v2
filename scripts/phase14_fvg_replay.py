@@ -394,7 +394,8 @@ async def run_replay(database_url: str) -> dict[str, Any]:
             klines={},
             balance={"USDT": float(equity)},
             commission_rate=0.0005,
-        )
+        ),
+        approved_opening_leverage=proposal.leverage,
     )
     venue = BingXVenueAdapter(
         transport=transport,
@@ -442,6 +443,9 @@ async def run_replay(database_url: str) -> dict[str, Any]:
             startup.strategy_execution_allowed,
             "startup reconciliation blocked replay",
         )
+        transport.prepare_opening_leverage(
+            proposal.instrument_id.native_symbol, VenuePositionSide.SHORT.value
+        )
         await CoreExecutionPersistenceService(factory).persist_root(
             plan=plan,
             group=group,
@@ -482,6 +486,12 @@ async def run_replay(database_url: str) -> dict[str, Any]:
             recorded_at=now,
         )
         opened = await provider.load(**scope)
+        venue_positions = await venue.get_positions(account_id=proposal.account_id)
+        _require(
+            len(venue_positions) == 1
+            and venue_positions[0].leverage == proposal.leverage,
+            "simulated position leverage differs from risk approval",
+        )
         open_reconciliation = await reconciliation.run(
             **scope,
             source_state=ReconciliationSourceState.CURRENT,
@@ -491,9 +501,7 @@ async def run_replay(database_url: str) -> dict[str, Any]:
             local_fills=opened.fills,
             venue_fills=fills,
             local_positions=opened.positions,
-            venue_positions=await venue.get_positions(
-                account_id=proposal.account_id
-            ),
+            venue_positions=venue_positions,
         )
         _require(
             open_reconciliation.state is ReconciliationResultState.MATCHED,
@@ -612,7 +620,8 @@ async def run_replay(database_url: str) -> dict[str, Any]:
             "quantity": str(proposal.quantity),
             "notional": str(risk.projected_gross_exposure),
             "portfolio_risk": risk.state.value,
-            "simulated_leverage": str(_LEVERAGE),
+            "approved_leverage": str(proposal.leverage),
+            "simulated_leverage": str(venue_positions[0].leverage),
             "opening": {
                 "state": "FILLED",
                 "price": str(opened_order.average_fill_price),

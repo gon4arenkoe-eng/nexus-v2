@@ -8,12 +8,16 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import BigInteger, DateTime, Integer, Numeric, event, select
+from sqlalchemy import BigInteger, DateTime, Integer, Numeric, event, select, text
 from sqlalchemy.types import TypeDecorator
 
 from adapters.bingx.venue import BingXDemoConfig, BingXVenueAdapter
 from apps.core.application.execution_coordinator import SingleLegExecutionCoordinator
-from apps.core.application.legacy_reference_replay import ReplayScenario
+from apps.core.application.legacy_reference_replay import (
+    ReplayBingXClient,
+    ReplaySafetyError,
+    ReplayScenario,
+)
 from apps.core.application.reconciliation_orchestrator import ReconciliationPassOrchestrator
 from apps.core.domain.execution_orders import ExecutionOrderStatus
 from apps.core.domain.intents import TradeSide
@@ -48,6 +52,7 @@ from infra.persistence.session import create_persistence_engine, create_session_
 from packages.contracts.identities import (
     AccountId, ClientOrderId, InstrumentId, VenueId, VenueOrderId,
 )
+from scripts import phase14_fvg_replay as fvg_replay
 from scripts import phase14_postgres_candidate as candidate
 from scripts.phase14_replay_transport import BingXReplayTransport
 from scripts.phase14_postgres_candidate import (
@@ -72,7 +77,7 @@ FEE_RATE = Decimal("0.0005")
 class ReplayTransport(BingXReplayTransport):
     """Bridge only the in-memory replay client to BingX response shapes."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, approved_opening_leverage: Decimal | None = None) -> None:
         super().__init__(ReplayScenario(
             as_of=NOW,
             contracts=({"symbol": VENUE_SYMBOL, "pricePrecision": 1, "quantityPrecision": 3},),
@@ -81,7 +86,7 @@ class ReplayTransport(BingXReplayTransport):
             klines={},
             balance={"USDT": 10000},
             commission_rate=float(FEE_RATE),
-        ))
+        ), approved_opening_leverage=approved_opening_leverage)
 
 
 class SQLiteUTCDateTime(TypeDecorator):
@@ -116,6 +121,77 @@ def local_schema(monkeypatch):
                     column, "type", column.type.with_variant(SQLiteUTCDateTime(), "sqlite"),
                 )
     return tables
+
+
+@pytest.fixture
+def fvg_replay_database(tmp_path, local_schema):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'fvg.sqlite'}"
+
+    async def prepare() -> None:
+        engine = create_persistence_engine(url)
+        event.listen(engine.sync_engine, "connect", _foreign_keys)
+        try:
+            async with engine.begin() as connection:
+                await connection.run_sync(
+                    ExecutionPlanModel.metadata.create_all, tables=local_schema
+                )
+                await connection.execute(
+                    text("CREATE TABLE alembic_version (version_num TEXT)")
+                )
+                await connection.execute(
+                    text("INSERT INTO alembic_version VALUES (:revision)"),
+                    {"revision": fvg_replay._SCHEMA},
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(prepare())
+    return url
+
+
+def test_fvg_replay_reports_approved_and_observed_leverage(fvg_replay_database):
+    result = asyncio.run(fvg_replay.run_replay(fvg_replay_database))
+
+    assert result["approved_leverage"] == result["simulated_leverage"] == "5"
+    assert Decimal(result["opening"]["price"]) == Decimal("99.9")
+    assert result["closing_reconciliation"] == "MATCHED"
+    assert result["pnl"]["pnl_after_fees"] == "-22.0095"
+
+
+@pytest.mark.parametrize("observed", [None, 1], ids=["missing", "different"])
+def test_fvg_replay_blocks_unconfirmed_leverage(
+    fvg_replay_database, monkeypatch, observed,
+):
+    async def unexpected_submission(*_args, **_kwargs):
+        pytest.fail("opening submitted without confirmed leverage")
+
+    monkeypatch.setattr(
+        ReplayBingXClient, "configured_position_leverage", lambda *_: observed
+    )
+    monkeypatch.setattr(BingXVenueAdapter, "submit_order", unexpected_submission)
+
+    with pytest.raises(ReplaySafetyError, match="unconfirmed replay opening leverage"):
+        asyncio.run(fvg_replay.run_replay(fvg_replay_database))
+
+
+def test_replay_transport_rechecks_leverage_at_submission():
+    async def scenario() -> None:
+        transport = ReplayTransport(approved_opening_leverage=Decimal("5"))
+        transport.prepare_opening_leverage("BTCUSDT", "SHORT")
+        transport.replay.configure_position_leverage("BTC-USDT", "SHORT", 1)
+
+        with pytest.raises(ReplaySafetyError, match="unconfirmed replay opening leverage"):
+            await transport.request("POST", "/openApi/swap/v2/trade/order", {
+                "symbol": "BTC-USDT",
+                "side": "SELL",
+                "positionSide": "SHORT",
+                "type": "MARKET",
+                "quantity": "10",
+                "clientOrderId": "fvg-test-opening",
+            })
+        assert transport.replay.write_events == transport.replay.fills == ()
+
+    asyncio.run(scenario())
 
 
 def _archived_entry_graph():

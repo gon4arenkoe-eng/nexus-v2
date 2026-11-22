@@ -241,6 +241,7 @@ class ReplayBingXClient:
             copy.deepcopy(dict(item)) for item in scenario.positions
         ]
         self._orders: dict[str, JsonObject] = {}
+        self._configured_leverage: dict[tuple[str, str], int] = {}
         self._protection_peers: dict[str, str] = {}
         for item in scenario.open_orders:
             order = copy.deepcopy(dict(item))
@@ -272,6 +273,23 @@ class ReplayBingXClient:
     @staticmethod
     def _internal_symbol(symbol: str) -> str:
         return str(symbol).replace("-", "").upper()
+
+    def configure_position_leverage(
+        self, symbol: str, position_side: str, leverage: int
+    ) -> None:
+        if position_side not in {"LONG", "SHORT"}:
+            raise ValueError("invalid replay position side")
+        if type(leverage) is not int or leverage < 1:
+            raise ValueError("replay leverage must be a positive integer")
+        key = (self._internal_symbol(symbol), position_side)
+        self._configured_leverage[key] = leverage
+
+    def configured_position_leverage(
+        self, symbol: str, position_side: str
+    ) -> int | None:
+        return self._configured_leverage.get(
+            (self._internal_symbol(symbol), position_side)
+        )
 
     def _record_write(
         self,

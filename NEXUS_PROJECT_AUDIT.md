@@ -36435,3 +36435,68 @@ disabled. Current legacy/reference parity evidence remains required.
 
 Publish the exact candidate tag through the existing GitHub Actions
 release workflow and verify the resulting GHCR digest.
+
+## NEXUS_V2_PHASE14_FVG_SERVER_REPLAY_VERIFIED_20261116
+
+DONE / TEST VERIFIED for the operator-reported simulated server cycles
+9, 10 and 11 on release 414ce33. Opening and closing reconciliation
+matched. Gross PnL was -21 USDT and PnL after fees -22.0095 USDT.
+Real exchange writes were zero and production authority was false.
+
+Evidence NEXUS-Phase14-FVG-Server-Verification-20261116.json with SHA-256
+80e851bf1954914f33f08a8d99983171b4448577a38ca210d34cba284b83573a.
+
+## NEXUS_V2_PHASE14_FVG_OPENING_ORDER_COMPARISON_20261116
+
+PARTIALLY VERIFIED for the same 80-candle FVG opening.
+The archived ExecutionAgent applied leverage 5. Release 414ce33 used
+leverage 5 in risk approval and default leverage 1 in its simulator.
+Opening direction, quantity 10 and fill price 99.9 matched. Historical
+AI risk remained NOT_COMPARABLE and the full Phase 14 gate stayed OPEN.
+
+Evidence NEXUS-Phase14-FVG-Opening-Comparison-20261116.json with SHA-256
+dddd0d16a2fae042b8466e2117a1d1c847a5d5d1ade2d4a09fe00f6e83e78e7c.
+
+## NEXUS_V2_PHASE14_FVG_LEVERAGE_CI_PREPARED_20261122
+
+PARTIALLY VERIFIED for the CI task. The corrected scenario is verified
+locally on Python 3.13.5 with PostgreSQL 16.2. Hosted CI is pending.
+
+### Recovered implementation
+
+The unpublished local commit d5c8658 and its workspace were removed
+during workspace maintenance. The leverage change and its four regression
+cases were reconstructed on published release 414ce33 from the recorded
+diff. The recovered change confirms the simulator's configured leverage
+before submission and records the applied leverage in position evidence.
+It blocks missing readback, wrong readback and drift before submission.
+
+### Local verification
+
+Python 3.13.5 full regression passed with 1217 tests. Compilation and
+targeted lint passed. Mypy passed for 183 Core/adapter/infrastructure
+source files and three replay scripts. Release policy and diff checks
+passed.
+
+Two complete FVG runtime cycles used a local PostgreSQL 16.2 cluster and
+real Alembic migrations through f2c4e6a8b013. Both reported
+approved_leverage=5 and simulated_leverage=5, FILLED at 99.9,
+MATCHED closing reconciliation, nine Ledger events and net PnL
+-22.0095 USDT. The temporary replay databases were removed and the
+local PostgreSQL cluster was stopped after verification.
+
+### Hosted CI entry point
+
+Pushing phase14/leverage-ci-20261122 starts the existing release
+workflow's verification job with Python 3.13 and its pinned PostgreSQL
+service. The publish job's event condition skips image publication for
+this branch. Existing tag and manual release triggers are retained.
+
+The active phase is 14. NEXUS_V2_SHADOW_PARITY_OK remains OPEN.
+The simulation is RESEARCH_ONLY with production_authority=false and
+zero real exchange writes.
+
+### Next
+
+Push the reviewed CI branch through an authenticated GitHub session
+and collect the hosted verification result.

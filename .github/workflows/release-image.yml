@@ -8,6 +8,8 @@ on:
         required: true
         type: string
   push:
+    branches:
+      - "phase14/leverage-ci-20261122"
     tags:
       - "v*"
 
@@ -77,6 +79,7 @@ jobs:
   publish:
     name: Build and publish immutable GHCR image
     needs: verify
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
