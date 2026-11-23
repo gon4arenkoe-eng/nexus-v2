@@ -503,20 +503,18 @@ async def restore_workspace_layout(
             "payload must be an object"
         )
 
-    workspace_id = _required_text(
-        payload.get("workspaceId"),
-        name="workspaceId",
-    )
-
-    base_version = _positive_int(
-        payload.get("baseVersion"),
-        name="baseVersion",
-    )
-
-    target_version = _positive_int(
-        payload.get("targetVersion"),
-        name="targetVersion",
-    )
+    try:
+        workspace_id = _required_text(
+            payload.get("workspaceId"), name="workspaceId",
+        )
+        base_version = _positive_int(
+            payload.get("baseVersion"), name="baseVersion",
+        )
+        target_version = _positive_int(
+            payload.get("targetVersion"), name="targetVersion",
+        )
+    except WorkspaceSaveInvalid as exc:
+        raise WorkspaceRestoreInvalid(str(exc)) from exc
 
     if target_version >= base_version:
         raise WorkspaceRestoreInvalid(
@@ -777,7 +775,7 @@ async def create_workspace_from_curated_template(
             name="templateVersion",
         )
 
-    except ValueError as exc:
+    except (ValueError, WorkspaceCreateInvalid, WorkspaceSaveInvalid) as exc:
         raise WorkspaceTemplateCreateInvalid(
             str(exc)
         ) from exc
@@ -922,30 +920,18 @@ async def publish_workspace_context(
             "payload must be an object"
         )
 
-    workspace_id = _required_text(
-        payload.get("workspaceId"),
-        name="workspaceId",
-    )
-
-    context_group = _required_text(
-        payload.get("contextGroup"),
-        name="contextGroup",
-    )
-
-    key_text = _required_text(
-        payload.get("key"),
-        name="key",
-    )
-
-    value = _required_text(
-        payload.get("value"),
-        name="value",
-    )
-
-    sequence = _positive_int(
-        payload.get("sequence"),
-        name="sequence",
-    )
+    try:
+        workspace_id = _required_text(
+            payload.get("workspaceId"), name="workspaceId",
+        )
+        context_group = _required_text(
+            payload.get("contextGroup"), name="contextGroup",
+        )
+        key_text = _required_text(payload.get("key"), name="key")
+        value = _required_text(payload.get("value"), name="value")
+        sequence = _positive_int(payload.get("sequence"), name="sequence")
+    except WorkspaceSaveInvalid as exc:
+        raise WorkspaceContextInvalid(str(exc)) from exc
 
     try:
         key = ContextKey(key_text)

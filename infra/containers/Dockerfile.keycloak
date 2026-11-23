@@ -1,0 +1,11 @@
+FROM quay.io/keycloak/keycloak@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81
+
+ARG NEXUS_COMMIT_SHA=unknown
+LABEL org.opencontainers.image.revision="${NEXUS_COMMIT_SHA}" \
+      org.opencontainers.image.version="keycloak-26.0.7-postgres" \
+      org.opencontainers.image.source="https://github.com/gon4arenkoe-eng/nexus-v2"
+
+ENV KC_DB=postgres
+RUN /opt/keycloak/bin/kc.sh build --db=postgres
+
+# Runtime uses start --optimized. Augmentation stays in CI, off the host.

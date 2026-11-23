@@ -81,9 +81,18 @@
     logout.textContent = "Выйти";
     logout.addEventListener("click", async () => {
       try {
-        await window.fetch("/api/v2/auth/logout", { method: "POST" });
-      } finally {
-        location.assign("/");
+        const response = await window.fetch("/api/v2/auth/logout", {
+          method: "POST", headers: { Accept: "application/json" },
+        });
+        if (!response.ok) throw new Error("logout rejected");
+        const result = await response.json();
+        const target = new URL(result.logoutUrl || "/", location.origin);
+        if (!["http:", "https:"].includes(target.protocol)) {
+          throw new Error("invalid logout destination");
+        }
+        location.assign(target.href);
+      } catch {
+        status.textContent = "Выход не выполнен: повторите попытку";
       }
     });
     bar.append(status, login, workspace, select, logout);

@@ -36958,3 +36958,283 @@ session. The existing workflow will repeat the full regression, active
 JavaScript checks, auth-schema replay and two PostgreSQL-backed FVG
 cycles. Branch pushes continue to skip image publication.
 No production deployment or live-authority change occurred.
+
+## NEXUS_V2_PHASE11_AUTH_SESSION_HOSTED_CI_VERIFIED_20261122
+
+DONE / TEST VERIFIED for hosted verification of the restored authenticated
+Control Plane candidate. This completes the pending hosted CI scope in
+NEXUS_V2_PHASE11_AUTH_SESSION_SOURCE_RESTORED_20261122.
+The full NEXUS_V2_CONTROL_PLANE_OK and NEXUS_V2_SHADOW_PARITY_OK gates
+remain OPEN. Current provider/server E2E is still pending.
+
+### Hosted evidence
+
+Commit cdd94ca72c808dec4177fe48540de50323b43226.
+Branch phase11/auth-session-ci-20261122.
+GitHub Actions run 45055798535, attempt 1, event push, conclusion success.
+Run URL https://github.com/gon4arenkoe-eng/nexus-v2/actions/runs/45055798535.
+
+The public API independently confirms verification job 137310617298
+completed successfully, including Python/Node setup, compilation,
+static checks, active panel JavaScript, full regression, auth schema
+migration/persistence, two PostgreSQL-backed FVG replays, release policy
+and cleanup. Publication job 137311019129 was skipped as intended.
+
+The operator separately reported AUTH_SESSION_CI=PASS,
+PYTHON_313_POSTGRES_CI=PASS and IMAGE_PUBLICATION=SKIPPED.
+The recorded local 1314-test count is not presented as a newly read
+hosted log count. API receipts are retained under
+auth-recovery/hosted-verification/.
+
+### Runtime verification dependency
+
+The archived F-04 scenario and local-service configuration were recovered
+for the real-provider acceptance step. The synthetic seeder restricts
+itself to its dedicated local PostgreSQL and Keycloak realm/ports; these
+restrictions must be preserved. The old configuration's mutable image
+tags are not a newly verified runtime image identity.
+
+Before running a fresh provider/server acceptance, prepare the verified
+test runtime image for this exact commit using the existing release
+pipeline. This CI success does not establish fresh Keycloak login,
+provider logout or target-host acceptance by itself.
+
+### Next primary step
+
+Publish v0.14.0-shadow.20261122.cdd94ca for the exact CI-verified commit,
+then verify its release workflow result and immutable GHCR digest.
+Use the existing retained full-history bundle without replacing the
+operator's working project. Production authority stays disabled.
+
+## NEXUS_V2_PHASE11_AUTH_SESSION_IMAGE_VERIFIED_20261123
+
+DONE / TEST VERIFIED for release publication and registry/source identity
+of the restored authenticated Control Plane candidate. This closes the
+publication dependency in NEXUS_V2_PHASE11_AUTH_SESSION_HOSTED_CI_VERIFIED_20261122.
+The current primary scope remains Phase 11 recovery;
+NEXUS_V2_CONTROL_PLANE_OK and NEXUS_V2_SHADOW_PARITY_OK remain OPEN.
+The existing Phase 12 pipeline and BingX certification decisions are
+not reopened. No production-authority or Master Plan change is made.
+
+### Release and registry evidence
+
+The operator reported publication of v0.14.0-shadow.20261122.cdd94ca
+for commit cdd94ca72c808dec4177fe48540de50323b43226.
+The public GitHub API independently confirms release workflow run
+45057038637, attempt 1, push event, exact tag and commit, completed
+successfully. Verification job 137314447839 and publication job
+137314772865 both succeeded.
+
+The verification job reports success for compilation, static checks,
+active panel JavaScript, full regression, auth schema migration and
+persistence, two complete PostgreSQL-backed FVG execution replays,
+release policy and cleanup. The publication job reports successful
+build/push, digest existence and release evidence summary. These API
+conclusions do not establish a newly read hosted test-count log.
+
+Verified immutable image:
+ghcr.io/gon4arenkoe-eng/nexus-v2@sha256:9426da0533eed2e0f17a5bd382502f0868dd23b816de295bb446f99bc559dbc2.
+
+The release tag and full sha-cdd94ca72c808dec4177fe48540de50323b43226
+tag resolve to the same index. The registry's digest response matches
+the SHA-256 of the downloaded manifest bytes. A direct pinned-reference
+lookup, unique linux/amd64 child manifest and image config were verified
+by their digests and descriptor sizes.
+
+The config revision equals the exact approved commit; version equals
+the released tag; source equals the project repository. The image uses
+nexus:nexus, /opt/nexus and the release_image_probe entrypoint, with
+NEXUS_RUNTIME_MODE=release-artifact. This default probe does not start
+the Control Plane or grant execution authority.
+
+Nineteen selected copied source files were read from their verified
+OCI COPY layers and compared byte-for-byte with git show at the release
+commit. They cover BFF/session/JWT identity services, browser HTML and
+both external assets, identity contract, persistence model/repository,
+f5a7c9e1b304 migration, authenticated runtime, JavaScript checker,
+migration replay, three FVG replay/runtime/transport scripts and
+pyproject.toml. All nineteen match. No layer was extracted into the
+workspace, and no registry token or project credentials were retained.
+
+### Boundaries and next primary step
+
+Receipts and selected-source hashes are retained under
+auth-recovery/release-verification/. Audit readback and git diff
+validation passed. Release source was not modified for this check.
+The prior local full regression and hosted branch verification remain
+the recorded evidence; unnecessary repeated local tests were not run.
+
+This environment did not execute the Docker image. Fresh Keycloak
+login/provider logout and target-host Control Plane acceptance remain
+NOT VERIFIED. The existing isolated server FVG replay remains the
+operator-reported fb6a3a8 deployment; publication does not update it.
+No exchange write, strategy activation or production deployment occurred.
+
+Next primary step: prepare the isolated real-Keycloak/Control Plane
+acceptance using this pinned image, preserving the dedicated synthetic
+database/realm guards and checking target-host resources before startup.
+The runtime host must only pull and run verified images, with no builds,
+heavy tests or development work. Production authority stays disabled.
+
+## NEXUS_V2_PHASE11_PANEL_HOST_PREFLIGHT_VERIFIED_20261123
+
+AUDIT VERIFIED for the operator-reported read-only runtime-host preflight.
+The active scope remains Phase 11 Control Plane recovery; the full
+NEXUS_V2_CONTROL_PLANE_OK and Phase 14 shadow parity gates remain OPEN.
+
+The operator's SSH command returned hostname nexus-bot and SSH_EXIT=0.
+Reported RAM: 3915 MiB total, 3089 MiB available, no swap.
+Root filesystem: 40 GiB total, 33 GiB available, 14 percent used.
+The listener query returned no listeners on 18082, 18090 or 15439.
+Existing containers reported by the operator:
+
+- nexus-v2-phase14-fvg-replay-nexus-fvg-replay-1, up 23 hours;
+- nexus-v2-phase14-fvg-replay-nexus-fvg-db-1, up 7 days, healthy;
+- nexus-p14-shadow-fa28857e7d93-db, up 13 days.
+
+No process was stopped or database accessed by that command. These are
+operator-reported facts, not an independent SSH session here. Resource,
+port and ownership conditions must be checked again at startup.
+
+## NEXUS_V2_PHASE11_REAL_PROVIDER_ACCEPTANCE_LOCAL_VERIFIED_20261123
+
+DONE / TEST VERIFIED for the local real-provider acceptance slice and
+the specifically reproduced logout/input-error corrections. Hosted CI,
+new image publication and target-host acceptance of this candidate are
+still pending. NEXUS_V2_CONTROL_PLANE_OK and NEXUS_V2_SHADOW_PARITY_OK
+remain OPEN. No Master Plan, venue-certification decision or live
+authority has been changed.
+
+### Plan, retained behavior and reproduced gaps
+
+This implements the pending real-provider acceptance dependency after
+NEXUS_V2_PHASE11_AUTH_SESSION_IMAGE_VERIFIED_20261123. The Phase 11
+scope and Inventory login/JWT, membership/role, tenant ownership and
+workspace recovery requirements were checked against the related Audit
+and real source. The archived F-04 HTTP driver and guarded synthetic
+seeder were recovered from the already identified source archive.
+Previously verified UI status safety and FVG applied leverage are kept;
+the three FVG replay/runtime/transport source files have no diff from
+the published cdd94ca base. The Master Plan is unchanged.
+
+New browser/HTTP regression tests reproduced that the active logout
+button navigated home instead of navigating to the provider. A valid
+session without a selected workspace also received 409 on logout.
+The browser additionally navigated home after a failed logout request.
+The release identity verification above did not establish correctness
+of these untested browser/provider paths.
+
+The real-provider scenario also exposed wrong error translation for
+malformed template-create, restore and context requests. Shared field
+validators raised specific presentation errors which escaped their
+operation's handler and became 503 rather than the required 400.
+
+### Scoped corrections
+
+- Logout still requires a valid session and its CSRF token, but does
+  not require selecting a workspace. It only revokes that session.
+- An explicit Accept: application/json response returns the provider
+  logout destination with the existing cookie expiry and no-store
+  behavior. Existing clients keep their 303/204 response behavior.
+- The active button consumes the same-origin JSON result and navigates
+  the browser to provider logout. A failed request remains visible.
+- Identity/access/refresh tokens stay on the server. The earlier
+  no-id_token_hint boundary is retained; Keycloak confirmation is used.
+- Template-create, restore and context translate their existing field
+  validation exceptions into their own invalid-request errors. True
+  persistence/state failures retain their existing failure behavior.
+  Tests verify that malformed input does not reach persistence.
+
+### Real provider, database and browser evidence
+
+Local acceptance ran Python 3.13.5, PostgreSQL 16.2 and Keycloak 26.0.7
+on OpenJDK 21.0.13. The Keycloak distribution was obtained from the
+verified linux/amd64 COPY layer of the historical official image.
+Its compressed layer digest was verified before extraction. The local
+native build prepared the existing PostgreSQL configuration outside
+the runtime host; this was not a Docker-container execution claim.
+
+Official upstream index identity:
+quay.io/keycloak/keycloak@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81.
+Its linux/amd64 manifest is
+sha256:32d2eb0f84aaf85b3e3afef544d5b25fcd40a791d62374f327a0cb5ca9aa1da5.
+The distribution layer is
+sha256:835348ea442946d622c7e6f5499647a420de05d408ebafa6feba647223467716.
+
+The real HTTP acceptance completed 79 PASS checks, including:
+
+- authorization-code/PKCE login through the actual provider callback;
+- opaque browser cookie sessions without exposed OAuth tokens;
+- CSRF rejection, membership-based workspace selection and all four
+  authenticated Control Plane reads;
+- invalid-input rejection, blank/template workspace creation, layout
+  save, context delivery and restoration;
+- logout before workspace selection, provider confirmation and rejection
+  of a silent-login probe after logout, proving the provider SSO ended;
+- two distinct provider identities, mutual cross-tenant selection
+  rejection, foreign-CSRF rejection and independent session logout.
+
+The HTTP driver follows actual provider forms and cookies; it is not
+presented as a fresh visual-browser acceptance. The active JavaScript
+button is separately exercised through its DOM/event test harness.
+The loopback-only historical test-cookie policy remains confined to
+the F-04 driver. Provider passwords were generated for that run; the
+temporary realm/session files and local PostgreSQL cluster were removed
+and all local services were stopped after the successful acceptance.
+
+Local full regression: 1355 passed in 35.56s.
+Mypy passed 190 application/infrastructure files and six recovery and
+acceptance scripts, with checked untyped bodies for these scripts.
+Compilation, critical Python lint (E9/F), active JavaScript syntax
+(two external assets and one inline), workflow structure, release
+policy and diff validation passed.
+
+Full regression log SHA-256:
+ab2ed97bbad93df862992746f1964a4e78e70978346995ad7842ba70192151a6.
+Native provider console evidence SHA-256:
+8937d6727ebd23cccdc27b23cf9506028c9e49b6f9840cb0ada772d54b061236.
+Native acceptance JSON SHA-256:
+6f67c0ddb68375db08feed16e5114acbd19f57f04e7508d999fa978549886997.
+Receipts are retained under auth-runtime/.
+
+### Packaging and next dependency
+
+The release verification job now repeats real Keycloak acceptance with
+dedicated synthetic PostgreSQL services before publication. The frozen
+official provider dependency is packaged in a separate prepared image
+in the existing GHCR package. Keycloak's PostgreSQL augmentation occurs
+in CI; its target-host command is start --optimized. No runtime-host
+build is introduced. The existing publication job still needs the full
+verification job, and the workflow gains no server-deployment authority.
+
+Implementation references checked: the official Keycloak container guide
+https://www.keycloak.org/server/containers and OIDC endpoint guide
+https://www.keycloak.org/securing-apps/oidc-layers. This restores and pins
+the already used provider; it does not add another application SDK or
+change the roadmap. The prepared provider-image build/publication is
+not yet verified in hosted CI.
+
+The operator package prepares one shadow tag, checks both successful
+release jobs and the explicit real-provider step, verifies both images'
+digests/source revisions, and only then starts target-host acceptance.
+It uses a separate nexus-v2-phase11-panel project, loopback HTTP/database
+ports, private generated synthetic credentials and session storage,
+read-only application filesystem and its own PostgreSQL volumes.
+It snapshots unrelated containers and requires their identities/start
+times/images to remain unchanged. No exchange credentials or trading
+workers are configured. Only this isolated panel project is stopped
+if its runtime acceptance fails; volumes and existing FVG are preserved.
+
+Twelve local launcher/installer tests passed, including guarded scope,
+image mismatch, unowned paths, CI failure before server operations,
+scoped failure cleanup, registry/source verification, and idempotent
+tag-only publication against a disposable local Git remote. These use
+simulated Docker responses and do not establish target-host success.
+Windows CMD and a Docker daemon were unavailable here; that execution
+remains operator/hosted-CI evidence to collect.
+
+Next primary step: run the single prepared operator package, allowing
+the full release verification and both image publications to finish
+before isolated server acceptance. AI promotion stays SHADOW-ONLY,
+Advisory OBSERVE_ONLY, Restricted/Full Live DISABLED and AI direct
+exchange access BLOCKED. The full bot/cutover gates are not closed.

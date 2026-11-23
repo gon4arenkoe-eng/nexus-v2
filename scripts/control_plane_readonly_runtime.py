@@ -801,16 +801,28 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
                             )
                 return True
             if method == "POST" and path.path == "/api/v2/auth/logout":
-                session = self._bff_session(require_csrf=True)
+                session = self._bff_session(
+                    require_csrf=True, require_workspace=False
+                )
                 if session:
                     manager = _bff()
                     logout_url = manager.logout(session.session_id)
-                    self.send_response(
-                        HTTPStatus.SEE_OTHER
-                        if logout_url
-                        else HTTPStatus.NO_CONTENT
+                    wants_json = "application/json" in self.headers.get(
+                        "Accept", ""
+                    ).lower()
+                    payload = (
+                        json.dumps({"logoutUrl": logout_url}).encode("utf-8")
+                        if wants_json else b""
                     )
-                    if logout_url:
+                    self.send_response(
+                        HTTPStatus.OK if wants_json else (
+                            HTTPStatus.SEE_OTHER
+                            if logout_url else HTTPStatus.NO_CONTENT
+                        )
+                    )
+                    if wants_json:
+                        self.send_header("Content-Type", "application/json")
+                    elif logout_url:
                         self.send_header("Location", logout_url)
                     cookie = (
                         "nexus_session=; Path=/; Max-Age=0; HttpOnly; "
@@ -820,8 +832,10 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
                         cookie += "; Secure"
                     self.send_header("Set-Cookie", cookie)
                     self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", "0")
+                    self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
+                    if payload:
+                        self.wfile.write(payload)
                 return True
         except AuthenticationError:
             self._json(

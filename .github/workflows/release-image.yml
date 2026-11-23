@@ -12,6 +12,7 @@ on:
       - "phase14/leverage-ci-20261122"
       - "phase11/ui-safety-ci-20261122"
       - "phase11/auth-session-ci-20261122"
+      - "phase11/provider-acceptance-ci-20261123"
     tags:
       - "v*"
 
@@ -34,6 +35,28 @@ jobs:
     permissions:
       contents: read
     services:
+      auth-db:
+        image: docker.io/library/postgres@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        env:
+          POSTGRES_USER: nexus_f04
+          POSTGRES_DB: nexus_f04
+          POSTGRES_PASSWORD: ciF04Auth
+        ports:
+          - 15439:5432
+        options: >-
+          --health-cmd "pg_isready -U nexus_f04 -d nexus_f04"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+      identity-db:
+        image: docker.io/library/postgres@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        env:
+          POSTGRES_USER: keycloak_f04
+          POSTGRES_DB: keycloak_f04
+          POSTGRES_PASSWORD: ciF04Provider
+        ports:
+          - 15440:5432
+        options: >-
+          --health-cmd "pg_isready -U keycloak_f04 -d keycloak_f04"
+          --health-interval 5s --health-timeout 3s --health-retries 12
       fvg-replay-db:
         image: docker.io/library/postgres@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
         env:
@@ -70,6 +93,7 @@ jobs:
         run: |
           python -m mypy apps packages infra adapters workers --explicit-package-bases
           python -m mypy scripts/phase14_fvg_replay.py scripts/phase14_fvg_runtime.py scripts/phase14_replay_transport.py scripts/control_plane_readonly_runtime.py scripts/check_control_plane_javascript.py scripts/phase11_auth_migration_replay.py --explicit-package-bases
+          python -m mypy scripts/phase11_provider_fixture.py scripts/phase11_provider_logout_replay.py scripts/phase11_provider_acceptance_runtime.py --explicit-package-bases --check-untyped-defs
 
       - name: Check panel JavaScript syntax
         run: python -m scripts.check_control_plane_javascript
@@ -89,6 +113,12 @@ jobs:
           NEXUS_PHASE14_FVG_DB_PASSWORD: ci-fvg-replay
         run: python -m scripts.phase14_fvg_runtime --cycles 2 --interval-seconds 0
 
+      - name: Real Keycloak session and tenant acceptance
+        env:
+          NEXUS_F04_DB_PASSWORD: ciF04Auth
+          NEXUS_F04_KC_DB_PASSWORD: ciF04Provider
+        run: python -m scripts.phase11_provider_acceptance_runtime --evidence-dir "${RUNNER_TEMP}/nexus-provider-evidence"
+
       - name: Release foundation policy check
         run: python infra/github/release_pipeline_check.py
 
@@ -104,6 +134,7 @@ jobs:
     outputs:
       image: ${{ steps.identity.outputs.image }}
       digest: ${{ steps.build.outputs.digest }}
+      keycloak_digest: ${{ steps.keycloak.outputs.digest }}
       immutable_ref: ${{ steps.identity.outputs.immutable_ref }}
     steps:
       - name: Checkout
@@ -167,6 +198,29 @@ jobs:
             *) echo "Expected sha256 digest" >&2; exit 1 ;;
           esac
 
+      - name: Build and push verified Keycloak runtime
+        id: keycloak
+        uses: docker/build-push-action@f2a1d5e99d037542a71f64918e516c093c6f3fc4  # pinned
+        with:
+          context: .
+          file: infra/containers/Dockerfile.keycloak
+          push: true
+          sbom: true
+          provenance: mode=max
+          pull: true
+          tags: ${{ steps.identity.outputs.image }}:keycloak-sha-${{ github.sha }}
+          build-args: NEXUS_COMMIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=keycloak
+          cache-to: type=gha,scope=keycloak,mode=max
+
+      - name: Verify Keycloak runtime digest exists
+        shell: bash
+        run: |
+          case "${{ steps.keycloak.outputs.digest }}" in
+            sha256:*) ;;
+            *) echo "Expected Keycloak sha256 digest" >&2; exit 1 ;;
+          esac
+
       - name: Publish release evidence summary
         shell: bash
         run: |
@@ -177,6 +231,7 @@ jobs:
             echo "- image: \`${{ steps.identity.outputs.image }}\`"
             echo "- immutable tag: \`${{ steps.identity.outputs.immutable_ref }}\`"
             echo "- digest: \`${{ steps.build.outputs.digest }}\`"
+            echo "- Keycloak runtime digest: \`${{ steps.keycloak.outputs.digest }}\`"
             echo
             echo "Production deployment is intentionally not performed by this foundation workflow."
           } >> "${GITHUB_STEP_SUMMARY}"
