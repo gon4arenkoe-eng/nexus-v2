@@ -6,7 +6,7 @@ HTTP responses.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -52,6 +52,7 @@ class BffSession:
     expires_at: int
     csrf_token: str
     workspace_id: str | None = None
+    display_name: str | None = None
 
 
 class OidcSessionManager:
@@ -191,6 +192,14 @@ class OidcSessionManager:
             payload["client_secret"] = self.config.client_secret
         tokens = self._post_form(self._metadata["token_endpoint"], payload)
         claims = self._verify_id_token(tokens.get("id_token", ""), nonce)
+        display_name = next(
+            (
+                value.strip()[:128]
+                for key in ("name", "preferred_username")
+                if isinstance(value := claims.get(key), str) and value.strip()
+            ),
+            None,
+        )
         now = int(time.time())
         sid = secrets.token_urlsafe(32)
         session = BffSession(
@@ -202,6 +211,7 @@ class OidcSessionManager:
             subject=str(claims["sub"]),
             expires_at=now + max(1, int(tokens.get("expires_in", 60))),
             csrf_token=secrets.token_urlsafe(32),
+            display_name=display_name,
         )
         self._store(session)
         return session, return_path
@@ -329,16 +339,12 @@ class OidcSessionManager:
             form["client_secret"] = self.config.client_secret
         with self._lock:
             tokens = self._post_form(self._metadata["token_endpoint"], form)
-            updated = BffSession(
-                session.session_id,
-                str(tokens["access_token"]),
-                tokens.get("refresh_token", session.refresh_token),
-                session.id_token,
-                session.issuer,
-                session.subject,
-                int(time.time()) + max(1, int(tokens.get("expires_in", 60))),
-                session.csrf_token,
-                session.workspace_id,
+            updated = replace(
+                session,
+                access_token=str(tokens["access_token"]),
+                refresh_token=tokens.get("refresh_token", session.refresh_token),
+                expires_at=int(time.time())
+                + max(1, int(tokens.get("expires_in", 60))),
             )
             self._store(updated)
         return updated
@@ -348,11 +354,7 @@ class OidcSessionManager:
     ) -> BffSession:
         if not workspace_id or len(workspace_id) > 128:
             raise ValueError("invalid workspace id")
-        updated = BffSession(
-            session.session_id, session.access_token, session.refresh_token,
-            session.id_token, session.issuer, session.subject,
-            session.expires_at, session.csrf_token, workspace_id,
-        )
+        updated = replace(session, workspace_id=workspace_id)
         self._store(updated)
         return updated
 

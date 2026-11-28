@@ -7,7 +7,11 @@ import threading
 from urllib.parse import urlencode
 
 from apps.core.application.bff_auth import BffSession, OidcConfig
-from packages.contracts.http_identity import AuthenticatedPrincipal
+from packages.contracts.http_identity import (
+    AuthenticatedPrincipal,
+    AuthenticationUnavailable,
+)
+from packages.contracts.security import WorkspaceMembership, WorkspaceRole
 import scripts.control_plane_readonly_runtime as runtime
 
 
@@ -146,6 +150,50 @@ def test_login_state_cookie_session_cookie_and_secret_confinement(monkeypatch):
         assert "server-only-access" not in response_text
         assert "server-only-refresh" not in response_text
         assert "server-only-id" not in response_text
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_profile_role_is_scoped_to_active_server_membership(monkeypatch):
+    manager = FakeOidcManager()
+    manager.active = True
+    manager.session = replace(manager.session, display_name="Verified User")
+    memberships = {
+        "tenant-a": WorkspaceMembership("tenant-a", 70001, WorkspaceRole.ADMIN),
+        "tenant-b": WorkspaceMembership("tenant-b", 70001, WorkspaceRole.VIEWER),
+    }
+
+    async def membership(workspace_id, issuer, subject):
+        assert issuer == manager.config.issuer and subject == manager.session.subject
+        if workspace_id == "tenant-unavailable":
+            raise AuthenticationUnavailable("membership database unavailable")
+        return memberships.get(workspace_id)
+
+    monkeypatch.setattr(runtime, "_resolve_oidc_membership", membership)
+    server, _thread = _start(monkeypatch, manager)
+    cookie = f"nexus_session={manager.session.session_id}"
+    try:
+        for workspace_id, expected_role in (
+            (None, None),
+            ("tenant-a", "ADMIN"),
+            ("tenant-b", "VIEWER"),
+            ("tenant-revoked", None),
+            ("tenant-unavailable", None),
+        ):
+            manager.session = replace(manager.session, workspace_id=workspace_id)
+            status, body, _headers = _call(
+                server, "GET", "/api/v2/auth/session", cookie=cookie
+            )
+            assert status == 200
+            assert json.loads(body) == {
+                "authenticated": True,
+                "subject": "oidc-subject",
+                "displayName": "Verified User",
+                "workspaceId": workspace_id,
+                "workspaceRole": expected_role,
+                "csrfToken": "session-csrf",
+            }
     finally:
         server.shutdown()
         server.server_close()

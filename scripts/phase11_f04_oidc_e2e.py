@@ -319,6 +319,16 @@ def main() -> int:
         },
     )
     require(status == 200, "tenant binding and membership workspace selection")
+    status, profile_body, _headers = request(opener, base + "/api/v2/auth/session")
+    require(status == 200, "authenticated profile is readable")
+    profile = json.loads(profile_body)
+    require(
+        profile.get("workspaceId") == workspace
+        and profile.get("workspaceRole") == "ADMIN"
+        and isinstance(profile.get("displayName"), str)
+        and bool(profile["displayName"].strip()),
+        "authenticated profile reflects active workspace membership",
+    )
     session = json.loads(body)
     csrf = session["csrfToken"]
 

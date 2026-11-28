@@ -10,7 +10,7 @@ from infra.persistence.repositories.platform_security import (
     PlatformSecurityRepository,
 )
 from packages.contracts.http_identity import AuthenticatedPrincipal
-from packages.contracts.security import Permission
+from packages.contracts.security import Permission, WorkspaceMembership
 
 
 class IdentityBindingAdminService:
@@ -110,6 +110,19 @@ class IdentityBindingAdminService:
         self, *, workspace_id: str, issuer: str, subject: str
     ) -> AuthenticatedPrincipal | None:
         """Resolve verified iss/sub within a selected tenant and membership."""
+        membership = await self.resolve_membership(
+            workspace_id=workspace_id, issuer=issuer, subject=subject
+        )
+        if membership is None:
+            return None
+        return AuthenticatedPrincipal(
+            workspace_id=membership.workspace_id, user_id=membership.user_id
+        )
+
+    async def resolve_membership(
+        self, *, workspace_id: str, issuer: str, subject: str
+    ) -> WorkspaceMembership | None:
+        """Return the active membership for a verified identity in this tenant."""
         binding = await self._repository.get_external_identity_binding(
             workspace_id=_required_text(workspace_id, "workspace_id"),
             issuer=_required_text(issuer, "issuer"),
@@ -122,9 +135,7 @@ class IdentityBindingAdminService:
         )
         if membership is None or not membership.active:
             return None
-        return AuthenticatedPrincipal(
-            workspace_id=binding[0], user_id=binding[1]
-        )
+        return membership
 
 
 def _required_text(value: str, name: str) -> str:

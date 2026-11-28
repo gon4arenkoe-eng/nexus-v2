@@ -38,7 +38,7 @@ from packages.contracts.http_identity import (
     AuthenticationUnavailable,
     VerifiedExternalIdentity,
 )
-from packages.contracts.security import Permission
+from packages.contracts.security import Permission, WorkspaceMembership
 from infra.persistence.repositories.platform_security import (
     PlatformSecurityRepository,
 )
@@ -213,12 +213,23 @@ async def _resolve_oidc_principal(
     workspace_id: str, issuer: str, subject: str
 ) -> AuthenticatedPrincipal | None:
     """Resolve verified iss/sub through active tenant membership."""
+    membership = await _resolve_oidc_membership(workspace_id, issuer, subject)
+    if membership is None:
+        return None
+    return AuthenticatedPrincipal(
+        workspace_id=membership.workspace_id, user_id=membership.user_id
+    )
+
+
+async def _resolve_oidc_membership(
+    workspace_id: str, issuer: str, subject: str
+) -> WorkspaceMembership | None:
     database_url = _required_env("NEXUS_V2_DATABASE_URL")
     engine = create_persistence_engine(database_url)
     factory = create_session_factory(engine)
     try:
         async with factory() as session:
-            return await IdentityBindingAdminService(session).resolve(
+            return await IdentityBindingAdminService(session).resolve_membership(
                 workspace_id=workspace_id, issuer=issuer, subject=subject
             )
     except Exception as exc:
@@ -737,12 +748,27 @@ class ControlPlaneHandler(BaseHTTPRequestHandler):
                         },
                     )
                 else:
+                    membership = None
+                    if session.workspace_id:
+                        try:
+                            membership = asyncio.run(
+                                _resolve_oidc_membership(
+                                    session.workspace_id,
+                                    session.issuer,
+                                    session.subject,
+                                )
+                            )
+                        except (RuntimeError, ValueError, SQLAlchemyError):
+                            # Keep the login session usable while membership is unavailable.
+                            pass
                     self._json(
                         HTTPStatus.OK,
                         {
                             "authenticated": True,
                             "subject": session.subject,
+                            "displayName": session.display_name or session.subject,
                             "workspaceId": session.workspace_id,
+                            "workspaceRole": membership.role if membership else None,
                             "csrfToken": session.csrf_token,
                         },
                     )

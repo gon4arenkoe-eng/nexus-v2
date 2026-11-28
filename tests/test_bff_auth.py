@@ -102,12 +102,21 @@ def test_callback_consumes_state_and_rotates_to_fresh_session(tmp_path):
 
     def verify_id_token(_token, nonce):
         verified_nonces.append(nonce)
-        return {"iss": manager.config.issuer, "sub": "subject-a"}
+        return {
+            "iss": manager.config.issuer,
+            "sub": "subject-a",
+            "name": "  Verified Profile  ",
+            "preferred_username": "profile-a",
+        }
 
     manager._verify_id_token = verify_id_token
     session, return_path = manager.complete_login("authorization-code", state)
     assert return_path == "/"
     assert session.session_id != state
+    assert session.display_name == "Verified Profile"
+    selected = manager.select_workspace(session, "tenant-a")
+    assert manager.get_session(selected.session_id) == selected
+    assert selected.display_name == session.display_name
     assert verified_nonces == auth_query["nonce"]
     assert token_request["code_verifier"]
     with pytest.raises(AuthenticationError):
@@ -173,7 +182,7 @@ def test_concurrent_expiration_refresh_rotates_once(tmp_path):
     old = BffSession(
         "opaque-session-id", "expired-access", "old-refresh",
         "synthetic-id", manager.config.issuer, "subject-a",
-        int(time.time()) - 1, "csrf-value", "tenant-a",
+        int(time.time()) - 1, "csrf-value", "tenant-a", "Verified Profile",
     )
     manager._store(old)
     calls = 0
@@ -202,5 +211,6 @@ def test_concurrent_expiration_refresh_rotates_once(tmp_path):
     assert calls == 1
     assert all(
         item is not None and item.access_token == "fresh-access"
+        and item.display_name == "Verified Profile"
         for item in sessions
     )
