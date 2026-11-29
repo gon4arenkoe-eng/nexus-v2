@@ -448,6 +448,83 @@ def test_all_fill_orders_normalizes_documented_fill_contract() -> None:
     asyncio.run(scenario())
 
 
+def test_vst_fill_history_reads_all_pages_and_preserves_trade_identity() -> None:
+    def history_page(
+        trade_id: str,
+        filled_time: str,
+    ) -> Mapping[str, object]:
+        return {
+            "code": 0,
+            "data": {
+                "total": 2,
+                "fill_history_orders": [
+                    {
+                        "tradeId": trade_id,
+                        "orderId": "2126940655235108864",
+                        "clientOrderID": "nexus-vst-pilot",
+                        "symbol": "BTC-USDT",
+                        "side": "BUY",
+                        "qty": "0.0001",
+                        "price": "59520.4",
+                        "commission": "-0.002976",
+                        "commissionAsset": "VST",
+                        "filledTime": filled_time,
+                    }
+                ],
+            },
+        }
+
+    transport = ScriptedTransport(
+        {"code": 0, "data": {"fill_orders": [{"symbol": "BTC-USDT", "volume": "0.0001"}]}},
+        history_page("610010591", "2026-09-12T19:25:47.000+08:00"),
+        history_page("610010573", "2026-09-12T19:25:44.000+08:00"),
+    )
+    since = datetime(2026, 9, 12, 11, 0, tzinfo=UTC)
+
+    fills = asyncio.run(_adapter(transport).get_fills(
+        account_id=ACCOUNT, instrument_id=INSTRUMENT, since=since,
+    ))
+
+    assert [fill.venue_fill_id.value for fill in fills if fill.venue_fill_id] == [
+        "610010573", "610010591",
+    ]
+    assert fills[0].executed_at == datetime(2026, 9, 12, 11, 25, 44, tzinfo=UTC)
+    for fill in fills:
+        assert fill.venue_order_id == VenueOrderId("2126940655235108864")
+        assert fill.client_order_id == ClientOrderId("nexus-vst-pilot")
+        assert fill.side is OrderSide.BUY
+        assert fill.quantity == Decimal("0.0001")
+        assert fill.price == Decimal("59520.4")
+        assert fill.fee == Decimal("0.002976")
+        assert fill.fee_currency == "VST"
+
+    first_page, second_page = transport.calls[1:]
+    assert first_page[:2] == second_page[:2] == (
+        "GET", "/openApi/swap/v2/trade/fillHistory",
+    )
+    assert first_page[2] == {
+        "symbol": "BTC-USDT", "startTs": "1789210800000", "endTs": "1789214400000",
+        "pageIndex": "1", "pageSize": "100",
+    }
+    assert second_page[2] == {**first_page[2], "pageIndex": "2"}
+
+
+@pytest.mark.parametrize("total", [0, 2])
+def test_vst_fill_history_distinguishes_empty_from_incomplete(total: int) -> None:
+    transport = ScriptedTransport(
+        {"code": 0, "data": {"fill_orders": []}},
+        {"code": 0, "data": {"total": total, "fill_history_orders": []}},
+    )
+
+    get_fills = _adapter(transport).get_fills(account_id=ACCOUNT, instrument_id=INSTRUMENT)
+    if total:
+        with pytest.raises(ValueError, match="incomplete BingX fill history"):
+            asyncio.run(get_fills)
+    else:
+        assert asyncio.run(get_fills) == ()
+    assert len(transport.calls) == 2
+
+
 def test_fill_side_recovers_from_matching_historical_order() -> None:
     class FillSideRecoveryTransport:
         def __init__(self) -> None:

@@ -378,21 +378,29 @@ class BingXVenueAdapter(VenueAdapter):
         if start_at > end_at:
             raise ValueError("since must not be after observation time")
 
+        symbol = _bingx_symbol(instrument_id)
+        time_range = {
+            "startTs": str(_milliseconds(start_at)),
+            "endTs": str(_milliseconds(end_at)),
+        }
         response = await self._transport.request(
             "GET",
             "/openApi/swap/v2/trade/allFillOrders",
-            {
-                "tradingUnit": "COIN",
-                "startTs": str(_milliseconds(start_at)),
-                "endTs": str(_milliseconds(end_at)),
-            },
+            {"tradingUnit": "COIN", **time_range},
         )
         data = _response_data(response)
+        if isinstance(data, Mapping) and "fill_orders" in data:
+            # VST's allFillOrders wrapper can omit trade IDs. The detailed
+            # history gives each partial fill its own stable identity.
+            fill_rows = await self._get_fill_history_rows(symbol, time_range)
+        else:
+            if isinstance(data, Mapping) and "symbol" not in data:
+                raise ValueError("invalid BingX fill response")
+            fill_rows = _list_payload(data)
         rows = tuple(
             row
-            for row in _list_payload(data)
-            if str(row.get("symbol") or "").upper()
-            == _bingx_symbol(instrument_id).upper()
+            for row in fill_rows
+            if str(row.get("symbol") or "").upper() == symbol.upper()
         )
 
         invalid_side_order_ids = {
@@ -410,9 +418,9 @@ class BingXVenueAdapter(VenueAdapter):
                 "GET",
                 "/openApi/swap/v2/trade/allOrders",
                 {
-                    "symbol": _bingx_symbol(instrument_id),
-                    "startTime": str(_milliseconds(start_at)),
-                    "endTime": str(_milliseconds(end_at)),
+                    "symbol": symbol,
+                    "startTime": time_range["startTs"],
+                    "endTime": time_range["endTs"],
                     "limit": "1000",
                 },
             )
@@ -472,6 +480,44 @@ class BingXVenueAdapter(VenueAdapter):
             )
         )
         return fills
+
+    async def _get_fill_history_rows(
+        self, symbol: str, time_range: Mapping[str, str],
+    ) -> tuple[Mapping[str, object], ...]:
+        rows: list[Mapping[str, object]] = []
+        expected_total: int | None = None
+        page_index = 1
+        while True:
+            response = await self._transport.request(
+                "GET", "/openApi/swap/v2/trade/fillHistory",
+                {
+                    "symbol": symbol, **time_range,
+                    "pageIndex": str(page_index), "pageSize": "100",
+                },
+            )
+            data = _response_data(response)
+            if not isinstance(data, Mapping):
+                raise ValueError("invalid BingX fill history response")
+            raw_page = data.get("fill_history_orders", data.get("fill_orders"))
+            if not isinstance(raw_page, list):
+                raise ValueError("invalid BingX fill history page")
+            try:
+                total = int(str(data.get("total")))
+            except ValueError as exc:
+                raise ValueError("invalid BingX fill history total") from exc
+            if total < 0 or (expected_total is not None and total != expected_total):
+                raise ValueError("inconsistent BingX fill history total")
+            expected_total = total
+
+            page = _list_payload(raw_page)
+            if any(not (row.get("tradeId") or row.get("fillId")) for row in page):
+                raise ValueError("BingX fill history row requires a trade ID")
+            rows.extend(page)
+            if len(rows) == total:
+                return tuple(rows)
+            if not page or len(rows) > total:
+                raise ValueError("incomplete BingX fill history")
+            page_index += 1
 
     def _require_demo_write(self) -> None:
         if not self._config.allow_demo_writes:
@@ -747,20 +793,21 @@ def _normalize_fill(
     fee = _decimal(
         row.get("commission", row.get("fee", "0")),
         field_name="fill fee",
-    )
+    ).copy_abs()
     fee_currency_raw = row.get("commissionAsset") or row.get("feeAsset")
     fee_currency = (
         str(fee_currency_raw).upper()
         if fee > Decimal("0") and fee_currency_raw is not None
         else None
     )
+    timestamp_raw = row.get(
+        "closeTime", row.get("time", row.get("timestamp", row.get("fillTime"))),
+    )
     executed_at = _timestamp_datetime(
-        row.get(
-            "closeTime",
-            row.get("time", row.get("timestamp", row.get("fillTime"))),
-        )
+        timestamp_raw if timestamp_raw is not None else row.get("filledTime"),
     )
     fill_id_raw = row.get("tradeId") or row.get("fillId")
+    client_order_id_raw = row.get("clientOrderId") or row.get("clientOrderID")
     return VenueFill(
         account_id=account_id,
         instrument_id=instrument_id,
@@ -769,8 +816,8 @@ def _normalize_fill(
         ),
         venue_order_id=_optional_venue_order_id(row.get("orderId")),
         client_order_id=(
-            ClientOrderId(str(row.get("clientOrderId")))
-            if row.get("clientOrderId")
+            ClientOrderId(str(client_order_id_raw))
+            if client_order_id_raw
             else None
         ),
         side=OrderSide(side_raw),
@@ -788,8 +835,14 @@ def _timestamp_datetime(value: object) -> datetime:
         raise ValueError("BingX fill requires execution timestamp")
     try:
         milliseconds = int(str(value))
-    except ValueError as exc:
-        raise ValueError("invalid BingX execution timestamp") from exc
+    except ValueError:
+        try:
+            timestamp = datetime.fromisoformat(str(value))
+        except ValueError as exc:
+            raise ValueError("invalid BingX execution timestamp") from exc
+        if timestamp.utcoffset() is None:
+            raise ValueError("BingX execution timestamp must be timezone-aware")
+        return timestamp.astimezone(UTC)
     return datetime.fromtimestamp(milliseconds / 1000, tz=UTC)
 
 

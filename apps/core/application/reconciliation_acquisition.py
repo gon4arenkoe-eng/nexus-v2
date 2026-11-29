@@ -1,4 +1,4 @@
-﻿"""Acquire canonical local and venue truth for one reconciliation scope."""
+"""Acquire canonical local and venue truth for one reconciliation scope."""
 
 from __future__ import annotations
 
@@ -8,12 +8,22 @@ from datetime import datetime, timezone
 from apps.core.application.startup_reconciliation import (
     StartupReconciliationInput,
 )
+from apps.core.domain.execution_orders import ExecutionOrderStatus
 from apps.core.domain.reconciliation import ReconciliationSourceState
 from apps.core.ports.reconciliation_snapshot import (
     LocalReconciliationSnapshotProvider,
 )
 from apps.core.ports.venue import VenueAdapter
 from packages.contracts.identities import AccountId, InstrumentId
+
+
+_TERMINAL_ORDER_STATES = frozenset(
+    {
+        ExecutionOrderStatus.FILLED,
+        ExecutionOrderStatus.CANCELLED,
+        ExecutionOrderStatus.REJECTED,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +106,10 @@ class StartupReconciliationAcquisition:
             source_state=ReconciliationSourceState.CURRENT,
             observed_at=observed_at,
             local_orders=local.orders,
+            order_comparison_local_orders=tuple(
+                order for order in local.orders
+                if order.status not in _TERMINAL_ORDER_STATES
+            ),
             venue_orders=venue_orders,
             local_fills=local.fills,
             venue_fills=venue_fills,
