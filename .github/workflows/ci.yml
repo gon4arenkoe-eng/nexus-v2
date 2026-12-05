@@ -25,6 +25,18 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Lint GitHub Actions workflows
+        shell: bash
+        run: |
+          tools_dir="$(mktemp -d)"
+          asset=actionlint_1.7.12_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$tools_dir/$asset" \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$asset"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $tools_dir/$asset" | sha256sum --check
+          tar -xzf "$tools_dir/$asset" -C "$tools_dir" actionlint
+          "$tools_dir/actionlint" -color
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
